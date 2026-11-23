@@ -209,6 +209,24 @@ func TestSyncRepository_TwoKeysSameExchange(t *testing.T) {
 		t.Errorf("leverage patch from open position: lev=%v margin=%v, want 5/20", lev, margin)
 	}
 
+	// Завантажена історія НІКОЛИ не видаляється синком: навіть коли біржа
+	// перестала її віддавати (OKX тримає positions-history обмежений час),
+	// stale-cleanup чіпає лише status='open'.
+	var closedBefore, closedAfter int
+	_ = db.Get(&closedBefore, `SELECT COUNT(*) FROM positions WHERE credential_id = ? AND status = 'closed'`, credA)
+	if err := repo.deleteStalePositions(credA, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Get(&closedAfter, `SELECT COUNT(*) FROM positions WHERE credential_id = ? AND status = 'closed'`, credA)
+	if closedBefore == 0 || closedAfter != closedBefore {
+		t.Errorf("closed history %d -> %d after stale cleanup; must be kept", closedBefore, closedAfter)
+	}
+	// відновлюємо відкриту позицію A для перевірки переносу коментаря нижче
+	if err := repo.upsertPosition(positionRow{CredentialID: credA, MarketID: fut, Side: "LONG",
+		MarginMode: models.MarginCross, EntryPrice: 100, Quantity: 1, Leverage: 10}); err != nil {
+		t.Fatal(err)
+	}
+
 	// Коментар відкритої позиції, що закривається, переходить у історію
 	mustExec(t, db, `UPDATE positions SET comment='keep' WHERE credential_id=? AND status='open'`, credA)
 	time.Sleep(1100 * time.Millisecond)
