@@ -591,3 +591,11 @@ func (o *OKX) GetRecentTrades(creds Credentials, startMs, endMs int64) ([]SpotTr
 	}
 	return result, nil
 }
+
+// okxHistoryLookback — positions-history OKX фактично віддає більше ніж
+// 3 місяці (на реальному акаунті — 7+ місяців); пагінація зупиняється, коли
+// записи закінчуються, тож велика глибина не коштує зайвих запитів.
+const okxHistoryLookback = 2 * 365 * 24 * time.Hour
+
+// HistoryLookback — див. exchange.HistoryLookback.
+func (o *OKX) HistoryLookback() time.Duration { return okxHistoryLookback }

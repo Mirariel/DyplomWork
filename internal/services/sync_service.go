@@ -278,6 +278,9 @@ func (s *SyncService) syncExchangeFull(userID int64, c credWithKeys, syncStart t
 
 	now := time.Now()
 	startMs := now.Add(-90 * 24 * time.Hour).UnixMilli()
+	// Закриті угоди: глибина залежить від біржі (OKX пагінує всю доступну
+	// історію; решта бірж — 90 днів, як і раніше).
+	historyStartMs := exchange.HistoryStartMs(ex, now)
 
 	// Всі 4 операції послідовно в межах одного акаунту (API rate limits)
 	balancesOk := false
@@ -298,7 +301,7 @@ func (s *SyncService) syncExchangeFull(userID int64, c credWithKeys, syncStart t
 		s.logSyncError(err, c.cred.Exchange, "positions", userID)
 	}
 
-	if trades, err := ex.GetClosedTrades(c.creds, startMs, now.UnixMilli()); err == nil {
+	if trades, err := ex.GetClosedTrades(c.creds, historyStartMs, now.UnixMilli()); err == nil {
 		s.processHistory(c, trades)
 		s.logger.Info("sync: history ok", "user_id", userID, "credential_id", c.cred.ID, "exchange", c.cred.Exchange, "count", len(trades))
 	} else {

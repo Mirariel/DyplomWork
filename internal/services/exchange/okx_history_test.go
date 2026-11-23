@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"testing"
+	"time"
 )
 
 // fakeOKXHistory імітує /api/v5/account/positions-history: записи відсортовані
@@ -147,5 +148,16 @@ func TestPaginatePositionsHistory_NoInfiniteLoop(t *testing.T) {
 	}
 	if len(f.calls) > 3 {
 		t.Errorf("pages = %d, expected loop guard to stop early", len(f.calls))
+	}
+}
+
+func TestHistoryStartMs(t *testing.T) {
+	now := time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC)
+	if got, want := HistoryStartMs(NewOKX(), now), now.Add(-okxHistoryLookback).UnixMilli(); got != want {
+		t.Errorf("OKX start = %d, want %d (full available history)", got, want)
+	}
+	// біржі без HistoryLookback — 90 днів, як і до фіксу
+	if got, want := HistoryStartMs(NewBybit(), now), now.Add(-90*24*time.Hour).UnixMilli(); got != want {
+		t.Errorf("Bybit start = %d, want %d (unchanged 90 days)", got, want)
 	}
 }
