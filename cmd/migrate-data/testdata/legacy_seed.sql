@@ -91,3 +91,10 @@ INSERT INTO portfolio_snapshots (user_id, exchange, total_value, spot_value, fut
  (1, 'binance', 32500, 32500, 0, '2026-11-01 00:00:00');
 
 SET FOREIGN_KEY_CHECKS = 1;
+
+-- Довгий символ делістингованого інструменту OKX (28 симв.): у v3 зберігався
+-- в position_history.symbol VARCHAR(30); у v4 мусить пройти через assets/markets.
+SET FOREIGN_KEY_CHECKS = 0;
+INSERT INTO position_history (id, user_id, symbol, side, margin_mode, leverage, entry_price, exit_price, quantity, realized_pnl, fee, max_size, margin, opened_at, closed_at, exchange) VALUES
+ (5, 1, 'GRAM-USDT-SWAP-OFF20260616-2', 'SHORT', 'cross', '30x', 2.355, 2.353, 248, 0.0616652, 0.58, 584.04, 19.47, '2026-05-11 10:00:00', '2026-05-12 10:00:00', 'okx');
+SET FOREIGN_KEY_CHECKS = 1;

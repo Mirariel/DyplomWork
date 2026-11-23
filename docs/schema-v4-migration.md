@@ -64,6 +64,7 @@
 | Що | Чому |
 |-|-|
 | `users.id`, `assets.id` лишаються `INT` | таблиць немає в мапінгу; зміна типу PK зачепила б усі FK |
+| `assets.symbol` `VARCHAR(20)` → `VARCHAR(30)` | у v3 історія тримала символ у власному `VARCHAR(30)`; у v4 кожен ринок посилається на `assets`, і довгі символи бірж (делістингований OKX `GRAM-USDT-SWAP-OFF20260616-2`) обрізались, тож backfill падав, а синк губив угоди |
 | `credential_id` NULLable до ручного розбору | вимога завдання (не вгадувати) |
 | `positions.notional_usd` | зберігає `trade_size` / `max_size`; без нього губляться дані, а від нього залежить формула margin (000017) |
 | `trades.executed_at DATETIME(3)` | `spot_trades.traded_at` був у мс; `TIMESTAMP` не приймає 0 і втрачає мс (дедуплікація) |
@@ -115,6 +116,7 @@ JSON-формат відповідей збережено: `leverage` лишив
   тому `trades.order_id` для імпорту поки `NULL`, а агрегат лишається в `orders.filled_qty/avg_price`.
 - `client_order_id` для ордерів grid/DCA-ботів: вони не створюють рядків `orders`.
 - `users.id` / `assets.id` → `BIGINT`, `orders.status` → `ENUM`, `CHECK` на `smart_orders`.
+- `normalizeSymbol` не прибирає суфікс делістингованих інструментів OKX (`-OFFyyyymmdd-n`): такі угоди показуються з повним символом, як і у v3.
 - Оновити `docs/architecture.md` / `docs/api-reference.md` під v4.
 
 ## Перевірка

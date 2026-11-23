@@ -68,3 +68,9 @@ RENAME TABLE api_credentials TO external_api_credentials;
 ALTER TABLE credential_group_members
     ADD CONSTRAINT fk_cgm_cred FOREIGN KEY (credential_id)
         REFERENCES external_api_credentials(id) ON DELETE CASCADE;
+
+-- assets.symbol назад до 20 символів: довші символи з'являються лише у v4
+-- (до цього їх обрізав INSERT IGNORE), на них уже ніщо не посилається —
+-- markets/balances видалені вище.
+DELETE FROM assets WHERE CHAR_LENGTH(symbol) > 20;
+ALTER TABLE assets MODIFY symbol VARCHAR(20) NOT NULL;

@@ -106,6 +106,11 @@ func TestSyncRepository_TwoKeysSameExchange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// довгий символ делістингованого інструменту OKX (28 симв.) — регресія v4:
+	// assets.symbol був VARCHAR(20), INSERT IGNORE обрізав символ і угода губилась
+	if _, err := repo.getOrCreateMarket("okx", "GRAM-USDT-SWAP-OFF20260616-2", "futures"); err != nil {
+		t.Fatalf("long symbol market: %v", err)
+	}
 
 	// Обидва акаунти мають BTC — у v3 це був ОДИН рядок user_portfolios
 	if err := repo.upsertBalance(credA, btc, 1.0); err != nil {

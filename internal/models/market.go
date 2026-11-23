@@ -54,7 +54,9 @@ func GetOrCreateAsset(db execer, symbol string) (int64, error) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
-	if _, err := db.Exec("INSERT IGNORE INTO assets (symbol, name) VALUES (?, ?)", symbol, symbol); err != nil {
+	// Не INSERT IGNORE: він мовчки обрізав би задовгий символ (STRICT-помилка
+	// має дійти до викликача, а не загубити угоду).
+	if _, err := db.Exec("INSERT INTO assets (symbol, name) VALUES (?, ?) ON DUPLICATE KEY UPDATE id = id", symbol, symbol); err != nil {
 		return 0, err
 	}
 	err = db.Get(&id, "SELECT id FROM assets WHERE symbol = ? LIMIT 1", symbol)

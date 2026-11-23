@@ -130,7 +130,7 @@ func TestBackfill_FullPathV3toV4(t *testing.T) {
 		"user_portfolios":   {3, 2},
 		"spot_trades":       {3, 1},
 		"open_positions":    {2, 1},
-		"position_history":  {3, 1},
+		"position_history":  {4, 1}, // +1: довгий символ OKX (assets.symbol 30)
 		"orders":            {3, 1},
 		"smart_orders":      {2, 1},
 		"bots(grid)":        {1, 1},
@@ -167,6 +167,12 @@ func TestBackfill_FullPathV3toV4(t *testing.T) {
 	// orders.credential_id=4, проставлений ще до v4, зберігається
 	if n := count(t, db, `SELECT COUNT(*) FROM orders WHERE id = 4 AND credential_id = 4`); n != 1 {
 		t.Error("pre-existing orders.credential_id was lost")
+	}
+	// довгий символ біржі (28 симв.) не загубився і не обрізаний
+	if n := count(t, db, `SELECT COUNT(*) FROM positions p JOIN markets m ON m.id = p.market_id
+		JOIN assets a ON a.id = m.base_asset_id
+		WHERE m.symbol = 'GRAM-USDT-SWAP-OFF20260616-2' AND a.symbol = m.symbol`); n != 1 {
+		t.Errorf("long-symbol history rows = %d, want 1", n)
 	}
 	// leverage string → DECIMAL
 	var lev float64
