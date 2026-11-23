@@ -56,6 +56,13 @@ type PlaceOrderRequest struct {
 	Quantity float64       // кількість базового активу
 	Price    float64       // ціна для limit ордеру; 0 для market
 	Leverage int           // плече для futures; 0 = не змінювати
+
+	// ClientOrderID — ідемпотентний ID, згенерований бекендом ДО виклику біржі
+	// (orders.client_order_id). Біржа відхиляє дублікат з тим самим ID, тож
+	// ретрай після мережевого таймауту не створить другий ордер.
+	// Формат сумісний з усіма адаптерами: до 32 символів [a-z0-9].
+	// Binance: newClientOrderId, OKX: clOrdId, Bybit: orderLinkId.
+	ClientOrderID string
 }
 
 // CancelOrderRequest — параметри для скасування ордеру.

@@ -77,7 +77,7 @@ func main() {
 	botRepo          := models.NewBotRepository(db)
 	snapshotRepo     := models.NewSnapshotRepository(db)
 	dcaBotRepo       := models.NewDCABotRepository(db)
-	spotTradeRepo    := models.NewSpotTradeRepository(db)
+	tradeRepo        := models.NewTradeRepository(db)
 	credGroupRepo    := models.NewCredentialGroupRepository(db)
 
 	notifier    := notify.New(cfg.TelegramToken, cfg.TelegramChatID, logger)
@@ -102,7 +102,7 @@ func main() {
 	botHandler        := handlers.NewBotHandler(botRepo, botService, priceService)
 	dcaHandler        := handlers.NewDCAHandler(dcaBotRepo, dcaService)
 	futuresHandler    := handlers.NewFuturesHandler(portfolioRepo)
-	spotTradesHandler := handlers.NewSpotTradesHandler(spotTradeRepo)
+	spotTradesHandler := handlers.NewSpotTradesHandler(tradeRepo)
 	credGroupHandler  := handlers.NewCredentialGroupHandler(credGroupRepo)
 
 	// ── NATS: subscribe to price updates → trigger smart-order checks ─────────
@@ -146,8 +146,8 @@ func main() {
 			Interval: 30 * time.Second,
 			Fn: func(_ context.Context) {
 				var runningBots, runningDCA, activeSO int64
-				_ = db.Get(&runningBots, `SELECT COUNT(*) FROM bots WHERE status = 'running'`)
-				_ = db.Get(&runningDCA, `SELECT COUNT(*) FROM dca_bots WHERE status = 'running'`)
+				_ = db.Get(&runningBots, `SELECT COUNT(*) FROM bots WHERE status = 'running' AND bot_type = 'grid'`)
+				_ = db.Get(&runningDCA, `SELECT COUNT(*) FROM bots WHERE status = 'running' AND bot_type = 'dca'`)
 				_ = db.Get(&activeSO, `SELECT COUNT(*) FROM smart_orders WHERE status = 'active'`)
 				metrics.ActiveGridBots.Set(float64(runningBots))
 				metrics.ActiveDCABots.Set(float64(runningDCA))

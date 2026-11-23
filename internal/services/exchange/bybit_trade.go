@@ -28,6 +28,9 @@ func (by *Bybit) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOrd
 		"orderType": bybitOrderType(req.Type),
 		"qty":       strconv.FormatFloat(req.Quantity, 'f', 8, 64),
 	}
+	if req.ClientOrderID != "" {
+		body["orderLinkId"] = req.ClientOrderID
+	}
 	if req.Type == OrderTypeLimit {
 		body["price"] = strconv.FormatFloat(req.Price, 'f', 8, 64)
 		body["timeInForce"] = "GTC"

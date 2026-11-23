@@ -164,12 +164,8 @@ func (s *SmartOrderService) executeOrder(o models.SmartOrder) {
 	var exchangeName string
 	var err error
 
-	if o.CredentialID != nil {
-		creds, exchangeName, err = GetUserCredsByID(s.portfolio, s.enc, o.UserID, *o.CredentialID)
-	} else {
-		creds, err = GetUserCreds(s.portfolio, s.enc, o.UserID, o.Exchange)
-		exchangeName = o.Exchange
-	}
+	creds, err = GetAccountCreds(s.portfolio, s.enc, o.UserID, o.CredentialID)
+	exchangeName = o.Exchange
 	if err != nil {
 		s.logger.Error("smart_order: no creds", "id", o.ID, "exchange", exchangeName, "error", err)
 		_ = s.smartOrders.MarkFailed(o.ID, "no credentials: "+err.Error())
@@ -187,6 +183,8 @@ func (s *SmartOrderService) executeOrder(o models.SmartOrder) {
 		return
 	}
 
+	// client_order_id — ДО виклику біржі (ідемпотентність при ретраї)
+	clientOrderID := NewClientOrderID()
 	dbOrder := &models.Order{
 		UserID:       o.UserID,
 		CredentialID: o.CredentialID,
@@ -198,6 +196,7 @@ func (s *SmartOrderService) executeOrder(o models.SmartOrder) {
 		Leverage:     o.Leverage,
 		Quantity:     o.Quantity,
 		Status:       "new",
+		ClientOrderID: &clientOrderID,
 	}
 	if err := s.orders.Create(dbOrder); err != nil {
 		s.logger.Error("smart_order: db create failed", "id", o.ID, "error", err)
@@ -211,6 +210,7 @@ func (s *SmartOrderService) executeOrder(o models.SmartOrder) {
 		Type:     exchange.OrderTypeMarket,
 		Category: exchange.OrderCategory(o.Category),
 		Quantity: o.Quantity,
+		ClientOrderID: clientOrderID,
 	})
 	if err != nil {
 		s.logger.Error("smart_order: place failed", "id", o.ID, "error", err)

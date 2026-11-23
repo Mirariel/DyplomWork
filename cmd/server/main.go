@@ -148,8 +148,8 @@ func main() {
 				metrics.WSClientsConnected.Set(float64(hub.ClientCount()))
 
 				var runningBots, runningDCA, activeSO int64
-				_ = db.Get(&runningBots, `SELECT COUNT(*) FROM bots WHERE status = 'running'`)
-				_ = db.Get(&runningDCA, `SELECT COUNT(*) FROM dca_bots WHERE status = 'running'`)
+				_ = db.Get(&runningBots, `SELECT COUNT(*) FROM bots WHERE status = 'running' AND bot_type = 'grid'`)
+				_ = db.Get(&runningDCA, `SELECT COUNT(*) FROM bots WHERE status = 'running' AND bot_type = 'dca'`)
 				_ = db.Get(&activeSO, `SELECT COUNT(*) FROM smart_orders WHERE status = 'active'`)
 
 				metrics.ActiveGridBots.Set(float64(runningBots))

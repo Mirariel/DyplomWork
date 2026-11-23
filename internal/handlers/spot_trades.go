@@ -6,10 +6,10 @@ import (
 )
 
 type SpotTradesHandler struct {
-	repo *models.SpotTradeRepository
+	repo *models.TradeRepository
 }
 
-func NewSpotTradesHandler(repo *models.SpotTradeRepository) *SpotTradesHandler {
+func NewSpotTradesHandler(repo *models.TradeRepository) *SpotTradesHandler {
 	return &SpotTradesHandler{repo: repo}
 }
 
@@ -18,12 +18,12 @@ func (h *SpotTradesHandler) GetTrades(c *fiber.Ctx) error {
 	userID := c.Locals("userID").(int64)
 	exFilter := c.Query("exchange", "")
 
-	trades, err := h.repo.GetByUser(userID, exFilter)
+	trades, err := h.repo.GetSpotByUser(userID, exFilter)
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}
 	if trades == nil {
-		trades = []models.SpotTrade{}
+		trades = []models.SpotTradeView{}
 	}
 	return c.JSON(fiber.Map{"trades": trades})
 }

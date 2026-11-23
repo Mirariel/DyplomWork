@@ -112,7 +112,7 @@ func (s *DCAService) executeBuy(bot models.DCABot) {
 	// Кількість = сума USD / ціна
 	qty := bot.AmountUSD / currentPrice
 
-	creds, err := GetUserCreds(s.portfolio, s.enc, bot.UserID, bot.Exchange)
+	creds, err := GetAccountCreds(s.portfolio, s.enc, bot.UserID, bot.CredentialID)
 	if err != nil {
 		s.logger.Error("dca: no credentials", "bot_id", bot.ID, "exchange", bot.Exchange)
 		errMsg := "no credentials: " + err.Error()

@@ -26,6 +26,9 @@ func (b *Binance) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOr
 	params.Set("side", strings.ToUpper(string(req.Side)))
 	params.Set("type", strings.ToUpper(string(req.Type)))
 	params.Set("quantity", strconv.FormatFloat(req.Quantity, 'f', 8, 64))
+	if req.ClientOrderID != "" {
+		params.Set("newClientOrderId", req.ClientOrderID)
+	}
 	params.Set("timestamp", ts)
 
 	if req.Type == OrderTypeLimit {

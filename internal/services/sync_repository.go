@@ -1,22 +1,18 @@
 package services
 
 import (
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/okochadmytro/tradetracker/internal/models"
 )
-
-// parseLeverageStr converts "10x" → 10.0, "0x" → 0, invalid → 0.
-func parseLeverageStr(lev string) float64 {
-	s := strings.TrimSuffix(lev, "x")
-	v, _ := strconv.ParseFloat(s, 64)
-	return v
-}
 
 // syncRepository — всі DB-операції потрібні для синку.
 // Окремий тип щоб не змішувати з SyncService логікою.
+//
+// Схема v4: кожна операція прив'язана до конкретного біржового акаунту
+// (credential_id), а не до пари (user_id, exchange) — два ключі однієї
+// біржі більше не перезаписують і не видаляють дані один одного.
 type syncRepository struct {
 	db *sqlx.DB
 }
@@ -25,148 +21,128 @@ func newSyncRepository(db *sqlx.DB) *syncRepository {
 	return &syncRepository{db: db}
 }
 
-// --- Assets ---
+// --- Assets / markets ---
 
 // getOrCreateAsset повертає asset_id, створюючи запис якщо його немає.
 func (r *syncRepository) getOrCreateAsset(symbol string) (int64, error) {
-	var id int64
-	err := r.db.Get(&id, "SELECT id FROM assets WHERE symbol = ? LIMIT 1", symbol)
-	if err == nil {
-		return id, nil
-	}
-	res, err := r.db.Exec(
-		"INSERT IGNORE INTO assets (symbol, name, current_price) VALUES (?, ?, 0)",
-		symbol, symbol,
-	)
-	if err != nil {
-		return 0, err
-	}
-	id, err = res.LastInsertId()
-	if err != nil || id == 0 {
-		// INSERT IGNORE не вставив (вже існує) — дістаємо знову
-		err = r.db.Get(&id, "SELECT id FROM assets WHERE symbol = ? LIMIT 1", symbol)
-	}
-	return id, err
+	return models.GetOrCreateAsset(r.db, symbol)
+}
+
+// getOrCreateMarket повертає market_id для (exchange, symbol, spot|futures).
+func (r *syncRepository) getOrCreateMarket(exchange, symbol, marketType string) (int64, error) {
+	return models.GetOrCreateMarket(r.db, exchange, symbol, marketType)
 }
 
 // --- Balances ---
 
-// upsertBalance — upsert запис у user_portfolios.
-func (r *syncRepository) upsertBalance(userID, assetID int64, exchange string, qty float64) error {
+// upsertBalance — upsert балансу акаунту. Біржі віддають загальну кількість
+// (free + locked), тому вона пишеться в free (як колишнє quantity).
+func (r *syncRepository) upsertBalance(credentialID, assetID int64, qty float64) error {
 	_, err := r.db.Exec(`
-		INSERT INTO user_portfolios (user_id, asset_id, exchange, quantity, updated_at)
-		VALUES (?, ?, ?, ?, NOW())
-		ON DUPLICATE KEY UPDATE quantity = VALUES(quantity), updated_at = NOW()
-	`, userID, assetID, exchange, qty)
+		INSERT INTO balances (credential_id, asset_id, free, updated_at)
+		VALUES (?, ?, ?, NOW())
+		ON DUPLICATE KEY UPDATE free = VALUES(free), updated_at = NOW()
+	`, credentialID, assetID, qty)
 	return err
 }
 
-// deleteStaleBalances — видаляє записи, які не оновились під час поточного синку.
-// exchangeName фільтрує видалення лише для конкретної біржі.
-func (r *syncRepository) deleteStaleBalances(userID int64, exchangeName string, syncStart time.Time) error {
+// deleteStaleBalances — видаляє баланси акаунту, які не оновились під час поточного синку.
+func (r *syncRepository) deleteStaleBalances(credentialID int64, syncStart time.Time) error {
 	_, err := r.db.Exec(
-		"DELETE FROM user_portfolios WHERE user_id = ? AND exchange = ? AND updated_at < ?",
-		userID, exchangeName, syncStart,
+		"DELETE FROM balances WHERE credential_id = ? AND updated_at < ?",
+		credentialID, syncStart,
 	)
 	return err
 }
 
 // --- Positions ---
 
-// upsertPosition — upsert відкритої позиції.
+// upsertPosition — upsert відкритої позиції (UNIQUE open_dedup_key =
+// credential_id-market_id-side серед status='open').
 func (r *syncRepository) upsertPosition(p positionRow) error {
 	_, err := r.db.NamedExec(`
-		INSERT INTO open_positions
-			(user_id, asset_id, symbol, exchange, side, margin_mode,
-			 entry_price, mark_price, quantity, pnl, leverage,
-			 liq_price, margin, trade_size, updated_at)
+		INSERT INTO positions
+			(credential_id, market_id, side, margin_mode, entry_price, mark_price, quantity,
+			 unrealized_pnl, leverage, liq_price, margin, notional_usd, status, updated_at)
 		VALUES
-			(:user_id, :asset_id, :symbol, :exchange, :side, :margin_mode,
-			 :entry_price, :mark_price, :quantity, :pnl, :leverage,
-			 :liq_price, :margin, :trade_size, NOW())
+			(:credential_id, :market_id, :side, :margin_mode, :entry_price, :mark_price, :quantity,
+			 :unrealized_pnl, :leverage, :liq_price, :margin, :notional_usd, 'open', NOW())
 		ON DUPLICATE KEY UPDATE
-			asset_id    = VALUES(asset_id),
-			margin_mode = VALUES(margin_mode),
-			entry_price = VALUES(entry_price),
-			mark_price  = VALUES(mark_price),
-			quantity    = VALUES(quantity),
-			pnl         = VALUES(pnl),
-			leverage    = VALUES(leverage),
-			liq_price   = VALUES(liq_price),
-			margin      = VALUES(margin),
-			trade_size  = VALUES(trade_size),
-			updated_at  = NOW()
+			margin_mode    = VALUES(margin_mode),
+			entry_price    = VALUES(entry_price),
+			mark_price     = VALUES(mark_price),
+			quantity       = VALUES(quantity),
+			unrealized_pnl = VALUES(unrealized_pnl),
+			leverage       = VALUES(leverage),
+			liq_price      = VALUES(liq_price),
+			margin         = VALUES(margin),
+			notional_usd   = VALUES(notional_usd),
+			updated_at     = NOW()
 	`, p)
 	return err
 }
 
-// transferMarginToHistory — перед видаленням stale позицій переносить початкову
-// маржу з open_positions у position_history, але ТІЛЬКИ якщо history.margin = 0
-// (ще не обчислена). Не перезаписує вже обчислену маржу більшою фактичною.
-func (r *syncRepository) transferMarginToHistory(userID int64, exchangeName string, syncStart time.Time) error {
-	_, err := r.db.Exec(`
-		UPDATE position_history ph
-		JOIN open_positions op
-		  ON op.user_id = ph.user_id
-		 AND op.symbol  = ph.symbol
-		 AND op.side    = ph.side
-		 AND op.exchange = ph.exchange
-		WHERE op.user_id = ?
-		  AND op.exchange = ?
-		  AND op.updated_at < ?
-		  AND op.margin > 0
-		  AND ph.margin = 0
-		  AND ph.closed_at = (
-			SELECT MAX(ph2.closed_at)
-			FROM position_history ph2
-			WHERE ph2.user_id = ph.user_id
-			  AND ph2.symbol  = ph.symbol
-			  AND ph2.side    = ph.side
-			  AND ph2.exchange = ph.exchange
-		  )
-		SET ph.margin = op.margin
-	`, userID, exchangeName, syncStart)
-	return err
+// transferMarginToHistory — мало переносити початкову маржу з відкритої
+// позиції, що закривається, у найновіший закритий запис з margin = 0.
+//
+// TODO(v4-report, P-SYNC-MARGIN): у v3 SQL цієї функції був синтаксично
+// некоректний (WHERE стояв перед SET у multi-table UPDATE), тому MySQL
+// завжди повертав 1064, помилку ігнорували, і маржа НІКОЛИ не переносилась.
+// Рефакторинг переносить поведінку 1:1 (без ефекту) і не виправляє логіку
+// мовчки. Пропонований запит для окремого фіксу — у звіті PR.
+func (r *syncRepository) transferMarginToHistory(credentialID int64, syncStart time.Time) error {
+	_ = credentialID
+	_ = syncStart
+	return nil
 }
 
-// deleteStalePositions — видаляє закриті позиції (не оновились під час синку).
-// exchangeName фільтрує видалення лише для конкретної біржі.
-func (r *syncRepository) deleteStalePositions(userID int64, exchangeName string, syncStart time.Time) error {
+// deleteStalePositions — видаляє відкриті позиції акаунту, що не оновились під
+// час синку (закриті на біржі). Історія (status='closed') не чіпається.
+// Посилання smart_orders.position_id на них обнуляються (FK RESTRICT).
+func (r *syncRepository) deleteStalePositions(credentialID int64, syncStart time.Time) error {
+	if _, err := r.db.Exec(`
+		UPDATE smart_orders so
+		JOIN positions p ON p.id = so.position_id
+		SET so.position_id = NULL
+		WHERE p.credential_id = ? AND p.status = 'open' AND p.updated_at < ?`,
+		credentialID, syncStart); err != nil {
+		return err
+	}
 	_, err := r.db.Exec(
-		"DELETE FROM open_positions WHERE user_id = ? AND exchange = ? AND updated_at < ?",
-		userID, exchangeName, syncStart,
+		"DELETE FROM positions WHERE credential_id = ? AND status = 'open' AND updated_at < ?",
+		credentialID, syncStart,
 	)
 	return err
 }
 
 // transferCommentsToHistory — копіює коментарі із відкритих позицій (що закриваються)
-// у відповідний найновіший запис в position_history.
-func (r *syncRepository) transferCommentsToHistory(userID int64, exchangeName string, syncStart time.Time) error {
+// у відповідний найновіший закритий запис того ж акаунту/ринку/сторони.
+func (r *syncRepository) transferCommentsToHistory(credentialID int64, syncStart time.Time) error {
 	type stalePos struct {
-		Symbol   string `db:"symbol"`
+		MarketID int64  `db:"market_id"`
 		Side     string `db:"side"`
-		Exchange string `db:"exchange"`
 		Comment  string `db:"comment"`
 	}
 	var stale []stalePos
 	err := r.db.Select(&stale, `
-		SELECT symbol, side, exchange, comment
-		FROM open_positions
-		WHERE user_id = ? AND exchange = ? AND updated_at < ? AND comment IS NOT NULL AND comment != ''
-	`, userID, exchangeName, syncStart)
+		SELECT market_id, side, comment
+		FROM positions
+		WHERE credential_id = ? AND status = 'open' AND updated_at < ?
+		  AND comment IS NOT NULL AND comment != ''
+	`, credentialID, syncStart)
 	if err != nil || len(stale) == 0 {
 		return err
 	}
 
 	for _, p := range stale {
 		if _, err := r.db.Exec(`
-			UPDATE position_history
+			UPDATE positions
 			SET comment = ?
-			WHERE user_id = ? AND symbol = ? AND side = ? AND exchange = ?
+			WHERE credential_id = ? AND market_id = ? AND side = ? AND status = 'closed'
 			  AND (comment IS NULL OR comment = '')
 			ORDER BY closed_at DESC
 			LIMIT 1
-		`, p.Comment, userID, p.Symbol, p.Side, p.Exchange); err != nil {
+		`, p.Comment, credentialID, p.MarketID, p.Side); err != nil {
 			return err
 		}
 	}
@@ -175,92 +151,83 @@ func (r *syncRepository) transferCommentsToHistory(userID int64, exchangeName st
 
 // --- History ---
 
-// insertHistory — вставляє закриту угоду; при конфлікті оновлює leverage і fee.
-// "0x" = leverage невідомий (OKX повернув 0/порожньо); не перезаписуємо реальне значення нулем.
-// Якщо leverage невідомий ("0x") — намагається взяти з open_positions (поки позиція ще відкрита).
+// insertHistory — вставляє закриту угоду (status='closed'); при конфлікті
+// (UNIQUE credential_id, market_id, closed_at, realized_pnl — як колишній
+// uq_pos_hist) оновлює leverage/fee/margin.
+// leverage = 0 — невідомий (OKX повернув 0/порожньо); не перезаписуємо реальне
+// значення нулем. Якщо невідомий — намагається взяти з відкритої позиції.
 func (r *syncRepository) insertHistory(h historyRow) error {
-	if h.Leverage == "0x" {
-		var lev string
-		if err := r.db.Get(&lev,
-			`SELECT leverage FROM open_positions WHERE user_id = ? AND symbol = ? LIMIT 1`,
-			h.UserID, h.Symbol); err == nil && lev != "" && lev != "0x" && lev != "1x" {
-			h.Leverage = lev
+	if h.Leverage == 0 {
+		// 1:1 з v3: шукали відкриту позицію того ж користувача і символу,
+		// БЕЗ фільтра біржі (див. звіт, P-SYNC-LEV — підозріло, не змінено).
+		var lev float64
+		if err := r.db.Get(&lev, `
+			SELECT p.leverage FROM positions p
+			JOIN api_credentials c ON c.id = p.credential_id
+			JOIN markets m         ON m.id = p.market_id
+			WHERE c.user_id = (SELECT user_id FROM api_credentials WHERE id = ?)
+			  AND m.symbol = ? AND p.status = 'open'
+			LIMIT 1`,
+			h.CredentialID, h.Symbol); err == nil && lev != 0 && lev != 1 {
+			h.Leverage = models.Leverage(lev)
 		}
 	}
 
 	// Перерахувати маржу після патчу leverage (BUG 2 fix)
-	if h.Margin == 0 {
-		lev := parseLeverageStr(h.Leverage)
-		if lev > 0 {
-			h.Margin = h.MaxSize / lev
-		}
+	if h.Margin == 0 && h.Leverage > 0 {
+		h.Margin = h.MaxSize / float64(h.Leverage)
 	}
 
 	_, err := r.db.NamedExec(`
-		INSERT INTO position_history
-			(user_id, symbol, side, leverage, margin_mode,
+		INSERT INTO positions
+			(credential_id, market_id, side, leverage, margin_mode,
 			 entry_price, exit_price, quantity, realized_pnl,
-			 fee, max_size, margin, opened_at, closed_at, exchange)
+			 fee, notional_usd, margin, opened_at, closed_at, status)
 		VALUES
-			(:user_id, :symbol, :side, :leverage, :margin_mode,
+			(:credential_id, :market_id, :side, :leverage, :margin_mode,
 			 :entry_price, :exit_price, :quantity, :realized_pnl,
-			 :fee, :max_size, :margin, :opened_at, :closed_at, :exchange)
+			 :fee, :notional_usd, :margin, :opened_at, :closed_at, 'closed')
 		ON DUPLICATE KEY UPDATE
-			leverage    = IF(VALUES(leverage) != '0x', VALUES(leverage), leverage),
-			margin_mode = VALUES(margin_mode),
-			fee         = IF(VALUES(fee) > 0,          VALUES(fee),      fee),
-			margin      = IF(VALUES(margin) > 0,       VALUES(margin),   margin),
-			opened_at   = IF(opened_at IS NULL AND VALUES(opened_at) IS NOT NULL, VALUES(opened_at), opened_at),
-			max_size    = VALUES(max_size)
+			leverage     = IF(VALUES(leverage) != 0, VALUES(leverage), leverage),
+			margin_mode  = VALUES(margin_mode),
+			fee          = IF(VALUES(fee) > 0,      VALUES(fee),      fee),
+			margin       = IF(VALUES(margin) > 0,   VALUES(margin),   margin),
+			opened_at    = IF(opened_at IS NULL AND VALUES(opened_at) IS NOT NULL, VALUES(opened_at), opened_at),
+			notional_usd = VALUES(notional_usd)
 	`, h)
 	return err
 }
 
-// --- Transactions ---
+// --- Average buy price ---
 
-// insertTransaction — INSERT IGNORE спот-угоди.
-func (r *syncRepository) insertTransaction(userID, assetID int64, side string, qty, price, fee float64, exchange, tradeTime string) error {
-	_, err := r.db.Exec(`
-		INSERT IGNORE INTO transactions (user_id, asset_id, type, quantity, price, fee, note, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, userID, assetID, side, qty, price, fee, "Imported from "+exchange, tradeTime)
-	return err
-}
-
-// updateAverageBuyPrices — перераховує avg_buy_price для всіх активів користувача
-// на основі spot_trades (side='buy') та transactions (type='buy').
-// Тільки якщо manually_set = 0.
+// updateAverageBuyPrices — перераховує avg_buy_price для всіх балансів
+// користувача на основі спот-купівель у trades (раніше: spot_trades +
+// transactions; transactions ніколи не заповнювалась кодом).
+// Як і в v3, середня рахується по ВСІХ акаунтах/біржах користувача для
+// символу. Тільки якщо manually_set = 0.
 func (r *syncRepository) updateAverageBuyPrices(userID int64) error {
 	_, err := r.db.Exec(`
-		UPDATE user_portfolios up
-		JOIN assets a ON a.id = up.asset_id
-		SET up.avg_buy_price = (
-			SELECT SUM(qty * price) / NULLIF(SUM(qty), 0)
-			FROM (
-				SELECT s.quantity AS qty, s.price
-				FROM spot_trades s
-				WHERE s.user_id = up.user_id
-				  AND s.symbol = a.symbol
-				  AND s.side = 'buy'
-				UNION ALL
-				SELECT t.quantity AS qty, t.price
-				FROM transactions t
-				WHERE t.user_id = up.user_id
-				  AND t.asset_id = up.asset_id
-				  AND t.type = 'buy'
-			) combined
+		UPDATE balances b
+		JOIN api_credentials c ON c.id = b.credential_id
+		JOIN assets a          ON a.id = b.asset_id
+		SET b.avg_buy_price = (
+			SELECT SUM(t.executed_qty * t.execution_price) / NULLIF(SUM(t.executed_qty), 0)
+			FROM trades t
+			JOIN api_credentials tc ON tc.id = t.credential_id
+			JOIN markets tm         ON tm.id = t.market_id
+			WHERE tc.user_id = c.user_id
+			  AND tm.symbol = a.symbol
+			  AND tm.market_type = 'spot'
+			  AND t.side = 'buy'
 		)
-		WHERE up.user_id = ?
-		  AND up.manually_set = 0
-		  AND (
-			EXISTS (
-				SELECT 1 FROM spot_trades s
-				WHERE s.user_id = up.user_id AND s.symbol = a.symbol AND s.side = 'buy'
-			)
-			OR EXISTS (
-				SELECT 1 FROM transactions t
-				WHERE t.user_id = up.user_id AND t.asset_id = up.asset_id AND t.type = 'buy'
-			)
+		WHERE c.user_id = ?
+		  AND b.manually_set = 0
+		  AND EXISTS (
+			SELECT 1 FROM trades t
+			JOIN api_credentials tc ON tc.id = t.credential_id
+			JOIN markets tm         ON tm.id = t.market_id
+			WHERE tc.user_id = c.user_id AND tm.symbol = a.symbol
+			  AND tm.market_type = 'spot' AND t.side = 'buy'
 		  )
 	`, userID)
 	return err
@@ -270,7 +237,7 @@ func (r *syncRepository) updateAverageBuyPrices(userID int64) error {
 
 func (r *syncRepository) updateSyncStatus(credID int64, syncErr *string) error {
 	_, err := r.db.Exec(
-		"UPDATE external_api_credentials SET last_sync_at = NOW(), last_sync_error = ? WHERE id = ?",
+		"UPDATE api_credentials SET last_sync_at = NOW(), last_sync_error = ? WHERE id = ?",
 		syncErr, credID,
 	)
 	return err
@@ -279,36 +246,34 @@ func (r *syncRepository) updateSyncStatus(credID int64, syncErr *string) error {
 // --- Row types ---
 
 type positionRow struct {
-	UserID     int64   `db:"user_id"`
-	AssetID    int64   `db:"asset_id"`
-	Symbol     string  `db:"symbol"`
-	Exchange   string  `db:"exchange"`
-	Side       string  `db:"side"`
-	MarginMode string  `db:"margin_mode"`
-	EntryPrice float64 `db:"entry_price"`
-	MarkPrice  float64 `db:"mark_price"`
-	Quantity   float64 `db:"quantity"`
-	PnL        float64 `db:"pnl"`
-	Leverage   string  `db:"leverage"`
-	LiqPrice   float64 `db:"liq_price"`
-	Margin     float64 `db:"margin"`
-	TradeSize  float64 `db:"trade_size"`
+	CredentialID  int64             `db:"credential_id"`
+	MarketID      int64             `db:"market_id"`
+	Side          string            `db:"side"`
+	MarginMode    models.MarginMode `db:"margin_mode"`
+	EntryPrice    float64           `db:"entry_price"`
+	MarkPrice     float64           `db:"mark_price"`
+	Quantity      float64           `db:"quantity"`
+	UnrealizedPnl float64           `db:"unrealized_pnl"`
+	Leverage      models.Leverage   `db:"leverage"`
+	LiqPrice      float64           `db:"liq_price"`
+	Margin        float64           `db:"margin"`
+	NotionalUsd   float64           `db:"notional_usd"`
 }
 
 type historyRow struct {
-	UserID      int64    `db:"user_id"`
-	Symbol      string   `db:"symbol"`
-	Side        string   `db:"side"`
-	Leverage    string   `db:"leverage"`
-	MarginMode  string   `db:"margin_mode"`
-	EntryPrice  float64  `db:"entry_price"`
-	ExitPrice   float64  `db:"exit_price"`
-	Quantity    float64  `db:"quantity"`
-	RealizedPnl float64  `db:"realized_pnl"`
-	Fee         float64  `db:"fee"`
-	MaxSize     float64  `db:"max_size"`
-	Margin      float64  `db:"margin"`
-	OpenedAt    *string  `db:"opened_at"`
-	ClosedAt    string   `db:"closed_at"`
-	Exchange    string   `db:"exchange"`
+	CredentialID int64             `db:"credential_id"`
+	MarketID     int64             `db:"market_id"`
+	Symbol       string            `db:"-"`
+	Side         string            `db:"side"`
+	Leverage     models.Leverage   `db:"leverage"`
+	MarginMode   models.MarginMode `db:"margin_mode"`
+	EntryPrice   float64           `db:"entry_price"`
+	ExitPrice    float64           `db:"exit_price"`
+	Quantity     float64           `db:"quantity"`
+	RealizedPnl  float64           `db:"realized_pnl"`
+	Fee          float64           `db:"fee"`
+	MaxSize      float64           `db:"notional_usd"`
+	Margin       float64           `db:"margin"`
+	OpenedAt     *string           `db:"opened_at"`
+	ClosedAt     string            `db:"closed_at"`
 }
