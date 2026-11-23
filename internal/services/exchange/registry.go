@@ -11,7 +11,7 @@ var (
 )
 
 // Registry повертає всі зареєстровані адаптери бірж.
-// Ключ — lowercase назва біржі (те саме що зберігається в external_api_credentials.exchange).
+// Ключ — lowercase назва біржі (те саме що зберігається в api_credentials.exchange).
 // Щоб додати нову біржу: реалізувати Exchange interface і додати тут один рядок.
 func Registry() map[string]Exchange {
 	return map[string]Exchange{

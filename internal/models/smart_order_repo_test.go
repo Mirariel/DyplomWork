@@ -6,15 +6,16 @@ import (
 	"github.com/okochadmytro/tradetracker/internal/models"
 )
 
-func newTestSmartOrder(userID int64, soType string) *models.SmartOrder {
+func newTestSmartOrder(t *testing.T, userID int64, soType string) *models.SmartOrder {
 	o := &models.SmartOrder{
-		UserID:   userID,
-		Exchange: "binance",
-		Symbol:   "BTC",
-		Side:     "sell",
-		Category: "spot",
-		Quantity: 0.05,
-		Type:     soType,
+		UserID:       userID,
+		CredentialID: credentialFor(t, userID, "binance"),
+		Exchange:     "binance",
+		Symbol:       "BTC",
+		Side:         "sell",
+		Category:     "spot",
+		Quantity:     0.05,
+		Type:         soType,
 	}
 	switch soType {
 	case "stop_loss", "take_profit":
@@ -31,7 +32,7 @@ func TestSmartOrderRepository_CreateAndGet(t *testing.T) {
 	user := createTestUser(t, "so1")
 	repo := models.NewSmartOrderRepository(testDB)
 
-	o := newTestSmartOrder(user.ID, "stop_loss")
+	o := newTestSmartOrder(t, user.ID, "stop_loss")
 	if err := repo.Create(o); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -59,8 +60,8 @@ func TestSmartOrderRepository_ListActive(t *testing.T) {
 	user := createTestUser(t, "so2")
 	repo := models.NewSmartOrderRepository(testDB)
 
-	o1 := newTestSmartOrder(user.ID, "stop_loss")
-	o2 := newTestSmartOrder(user.ID, "take_profit")
+	o1 := newTestSmartOrder(t, user.ID, "stop_loss")
+	o2 := newTestSmartOrder(t, user.ID, "take_profit")
 	_ = repo.Create(o1)
 	_ = repo.Create(o2)
 	_ = repo.Cancel(o2.ID, user.ID)
@@ -83,7 +84,7 @@ func TestSmartOrderRepository_ListByUser(t *testing.T) {
 	repo := models.NewSmartOrderRepository(testDB)
 
 	for range 3 {
-		o := newTestSmartOrder(user.ID, "stop_loss")
+		o := newTestSmartOrder(t, user.ID, "stop_loss")
 		_ = repo.Create(o)
 	}
 
@@ -101,7 +102,7 @@ func TestSmartOrderRepository_Cancel(t *testing.T) {
 	user := createTestUser(t, "so4")
 	repo := models.NewSmartOrderRepository(testDB)
 
-	o := newTestSmartOrder(user.ID, "take_profit")
+	o := newTestSmartOrder(t, user.ID, "take_profit")
 	_ = repo.Create(o)
 
 	if err := repo.Cancel(o.ID, user.ID); err != nil {
@@ -133,7 +134,7 @@ func TestSmartOrderRepository_MarkTriggered(t *testing.T) {
 	}
 	_ = oRepo.Create(order)
 
-	so := newTestSmartOrder(user.ID, "stop_loss")
+	so := newTestSmartOrder(t, user.ID, "stop_loss")
 	_ = soRepo.Create(so)
 
 	if err := soRepo.MarkTriggered(so.ID, order.ID); err != nil {
@@ -154,7 +155,7 @@ func TestSmartOrderRepository_MarkFailed(t *testing.T) {
 	user := createTestUser(t, "so6")
 	repo := models.NewSmartOrderRepository(testDB)
 
-	o := newTestSmartOrder(user.ID, "stop_loss")
+	o := newTestSmartOrder(t, user.ID, "stop_loss")
 	_ = repo.Create(o)
 
 	if err := repo.MarkFailed(o.ID, "exchange error"); err != nil {
@@ -175,7 +176,7 @@ func TestSmartOrderRepository_UpdatePeak(t *testing.T) {
 	user := createTestUser(t, "so7")
 	repo := models.NewSmartOrderRepository(testDB)
 
-	o := newTestSmartOrder(user.ID, "trailing_stop")
+	o := newTestSmartOrder(t, user.ID, "trailing_stop")
 	_ = repo.Create(o)
 
 	if err := repo.UpdatePeak(o.ID, 70000.0); err != nil {

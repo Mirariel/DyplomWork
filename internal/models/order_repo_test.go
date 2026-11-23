@@ -6,16 +6,17 @@ import (
 	"github.com/okochadmytro/tradetracker/internal/models"
 )
 
-func newTestOrder(userID int64) *models.Order {
+func newTestOrder(t *testing.T, userID int64) *models.Order {
 	return &models.Order{
-		UserID:   userID,
-		Exchange: "binance",
-		Symbol:   "BTC",
-		Side:     "buy",
-		Type:     "market",
-		Category: "spot",
-		Quantity: 0.01,
-		Status:   "new",
+		UserID:       userID,
+		CredentialID: credentialFor(t, userID, "binance"),
+		Exchange:     "binance",
+		Symbol:       "BTC",
+		Side:         "buy",
+		Type:         "market",
+		Category:     "spot",
+		Quantity:     0.01,
+		Status:       "new",
 	}
 }
 
@@ -24,7 +25,7 @@ func TestOrderRepository_CreateAndGet(t *testing.T) {
 	user := createTestUser(t, "o1")
 	repo := models.NewOrderRepository(testDB)
 
-	o := newTestOrder(user.ID)
+	o := newTestOrder(t, user.ID)
 	if err := repo.Create(o); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -49,7 +50,7 @@ func TestOrderRepository_GetByID_WrongUser(t *testing.T) {
 	user := createTestUser(t, "o2")
 	repo := models.NewOrderRepository(testDB)
 
-	o := newTestOrder(user.ID)
+	o := newTestOrder(t, user.ID)
 	_ = repo.Create(o)
 
 	if _, err := repo.GetByID(o.ID, user.ID+1); err == nil {
@@ -62,7 +63,7 @@ func TestOrderRepository_UpdateStatus(t *testing.T) {
 	user := createTestUser(t, "o3")
 	repo := models.NewOrderRepository(testDB)
 
-	o := newTestOrder(user.ID)
+	o := newTestOrder(t, user.ID)
 	_ = repo.Create(o)
 
 	if err := repo.UpdateStatus(o.ID, "EX-001", "filled", 0.01, 65000.0); err != nil {
@@ -89,7 +90,7 @@ func TestOrderRepository_MarkFailed(t *testing.T) {
 	user := createTestUser(t, "o4")
 	repo := models.NewOrderRepository(testDB)
 
-	o := newTestOrder(user.ID)
+	o := newTestOrder(t, user.ID)
 	_ = repo.Create(o)
 
 	if err := repo.MarkFailed(o.ID, "insufficient funds"); err != nil {
@@ -110,8 +111,8 @@ func TestOrderRepository_ListByUser(t *testing.T) {
 	user := createTestUser(t, "o5")
 	repo := models.NewOrderRepository(testDB)
 
-	o1 := newTestOrder(user.ID)
-	o2 := newTestOrder(user.ID)
+	o1 := newTestOrder(t, user.ID)
+	o2 := newTestOrder(t, user.ID)
 	o2.Status = "filled"
 	_ = repo.Create(o1)
 	_ = repo.Create(o2)

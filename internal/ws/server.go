@@ -240,7 +240,7 @@ func (s *Server) getUserCredentials(userID int64) ([]credKeys, error) {
 	}
 	var rows []row
 	err := s.db.Select(&rows,
-		"SELECT id, exchange, api_key_encrypted, api_secret_encrypted, passphrase_encrypted FROM external_api_credentials WHERE user_id = ? AND is_active = 1",
+		"SELECT id, exchange, api_key_encrypted, api_secret_encrypted, passphrase_encrypted FROM api_credentials WHERE user_id = ? AND is_active = 1",
 		userID,
 	)
 	if err != nil {

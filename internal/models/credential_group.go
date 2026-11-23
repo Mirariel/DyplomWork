@@ -47,7 +47,7 @@ func (r *CredentialGroupRepository) Create(g *CredentialGroup) error {
 func (r *CredentialGroupRepository) ListByUser(userID int64) ([]CredentialGroupWithMembers, error) {
 	groups := make([]CredentialGroup, 0)
 	if err := r.db.Select(&groups,
-		`SELECT * FROM credential_groups WHERE user_id = ? ORDER BY name`, userID); err != nil {
+		`SELECT id, user_id, name, created_at FROM credential_groups WHERE user_id = ? ORDER BY name`, userID); err != nil {
 		return nil, err
 	}
 

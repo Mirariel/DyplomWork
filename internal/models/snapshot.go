@@ -128,7 +128,7 @@ func (r *SnapshotRepository) ChartByExchangeRange(userID int64, exchange string,
 func (r *SnapshotRepository) ListByUser(userID int64, days int) ([]PortfolioSnapshot, error) {
 	snaps := make([]PortfolioSnapshot, 0)
 	err := r.db.Select(&snaps, `
-		SELECT * FROM portfolio_snapshots
+		SELECT id, user_id, exchange, total_value, spot_value, futures_pnl, snapshot_at, created_at, updated_at FROM portfolio_snapshots
 		WHERE user_id = ? AND snapshot_at >= DATE_SUB(NOW(), INTERVAL ? DAY)
 		ORDER BY snapshot_at ASC`,
 		userID, days,
@@ -140,7 +140,7 @@ func (r *SnapshotRepository) ListByUser(userID int64, days int) ([]PortfolioSnap
 func (r *SnapshotRepository) ListByUserHours(userID int64, hours int) ([]PortfolioSnapshot, error) {
 	snaps := make([]PortfolioSnapshot, 0)
 	err := r.db.Select(&snaps, `
-		SELECT * FROM portfolio_snapshots
+		SELECT id, user_id, exchange, total_value, spot_value, futures_pnl, snapshot_at, created_at, updated_at FROM portfolio_snapshots
 		WHERE user_id = ? AND snapshot_at >= DATE_SUB(NOW(), INTERVAL ? HOUR)
 		ORDER BY snapshot_at ASC`,
 		userID, hours,
@@ -152,7 +152,7 @@ func (r *SnapshotRepository) ListByUserHours(userID int64, hours int) ([]Portfol
 func (r *SnapshotRepository) ListByUserRange(userID int64, from, to time.Time) ([]PortfolioSnapshot, error) {
 	snaps := make([]PortfolioSnapshot, 0)
 	err := r.db.Select(&snaps, `
-		SELECT * FROM portfolio_snapshots
+		SELECT id, user_id, exchange, total_value, spot_value, futures_pnl, snapshot_at, created_at, updated_at FROM portfolio_snapshots
 		WHERE user_id = ? AND snapshot_at >= ? AND snapshot_at <= ?
 		ORDER BY snapshot_at ASC`,
 		userID, from, to,
@@ -164,6 +164,10 @@ func (r *SnapshotRepository) ListByUserRange(userID int64, from, to time.Time) (
 func (r *SnapshotRepository) AllUserIDs() ([]int64, error) {
 	var ids []int64
 	err := r.db.Select(&ids,
-		"SELECT DISTINCT user_id FROM user_portfolios UNION SELECT DISTINCT user_id FROM open_positions")
+		`
+		SELECT DISTINCT c.user_id FROM balances b JOIN api_credentials c ON c.id = b.credential_id
+		UNION
+		SELECT DISTINCT c.user_id FROM positions p JOIN api_credentials c ON c.id = p.credential_id
+		WHERE p.status = 'open'`)
 	return ids, err
 }

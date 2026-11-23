@@ -26,7 +26,7 @@ func NewUserRepository(db *sqlx.DB) *UserRepository {
 
 func (r *UserRepository) FindByEmail(email string) (*User, error) {
 	var u User
-	err := r.db.Get(&u, "SELECT * FROM users WHERE email = ? LIMIT 1", email)
+	err := r.db.Get(&u, "SELECT id, username, email, password, created_at, updated_at FROM users WHERE email = ? LIMIT 1", email)
 	if err != nil {
 		return nil, err
 	}
@@ -36,7 +36,7 @@ func (r *UserRepository) FindByEmail(email string) (*User, error) {
 // FindByEmailOrUsername — один SQL запит для логіну по email або username
 func (r *UserRepository) FindByEmailOrUsername(login string) (*User, error) {
 	var u User
-	err := r.db.Get(&u, "SELECT * FROM users WHERE email = ? OR username = ? LIMIT 1", login, login)
+	err := r.db.Get(&u, "SELECT id, username, email, password, created_at, updated_at FROM users WHERE email = ? OR username = ? LIMIT 1", login, login)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +45,7 @@ func (r *UserRepository) FindByEmailOrUsername(login string) (*User, error) {
 
 func (r *UserRepository) FindByID(id int64) (*User, error) {
 	var u User
-	err := r.db.Get(&u, "SELECT * FROM users WHERE id = ? LIMIT 1", id)
+	err := r.db.Get(&u, "SELECT id, username, email, password, created_at, updated_at FROM users WHERE id = ? LIMIT 1", id)
 	if err != nil {
 		return nil, err
 	}

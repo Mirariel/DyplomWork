@@ -52,7 +52,7 @@ func (h *FuturesHandler) GetPositions(c *fiber.Ctx) error {
 		if exchange != "" && p.Exchange != exchange {
 			continue
 		}
-		lev := parseLeverageInt(p.Leverage)
+		lev := int(p.Leverage) // як раніше parseLeverageInt("2.5x") → 2
 		out = append(out, posResp{
 			ID:            p.ID,
 			UserID:        p.UserID,
@@ -82,17 +82,4 @@ func (h *FuturesHandler) GetPositions(c *fiber.Ctx) error {
 		"positions":            out,
 		"total_unrealized_pnl": totalPnl,
 	})
-}
-
-// parseLeverageInt parses "10x" → 10, "0x" → 0
-func parseLeverageInt(s string) int {
-	n := 0
-	for _, c := range s {
-		if c >= '0' && c <= '9' {
-			n = n*10 + int(c-'0')
-		} else {
-			break
-		}
-	}
-	return n
 }

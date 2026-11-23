@@ -66,9 +66,9 @@ func (h *AnalyticsHandler) Snapshots(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 
 	fromStr := c.Query("from")
-	toStr   := c.Query("to")
-	hours   := c.QueryInt("hours", 0)
-	days    := c.QueryInt("days", 30)
+	toStr := c.Query("to")
+	hours := c.QueryInt("hours", 0)
+	days := c.QueryInt("days", 30)
 
 	var snaps []models.PortfolioSnapshot
 	var err error
@@ -76,7 +76,7 @@ func (h *AnalyticsHandler) Snapshots(c *fiber.Ctx) error {
 	switch {
 	case fromStr != "" && toStr != "":
 		from, errF := time.Parse(time.RFC3339, fromStr)
-		to, errT   := time.Parse(time.RFC3339, toStr)
+		to, errT := time.Parse(time.RFC3339, toStr)
 		if errF != nil || errT != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid from/to format, use RFC3339"})
 		}
@@ -108,11 +108,11 @@ func (h *AnalyticsHandler) Snapshots(c *fiber.Ctx) error {
 //
 // Відповідь: [{recorded_at: "...", value: 12345.67}, ...]
 func (h *AnalyticsHandler) Chart(c *fiber.Ctx) error {
-	userID  := middleware.GetUserID(c)
+	userID := middleware.GetUserID(c)
 	exchange := c.Query("exchange", "all")
 	rangeKey := c.Query("range", "7d")
-	fromStr  := c.Query("from")
-	toStr    := c.Query("to")
+	fromStr := c.Query("from")
+	toStr := c.Query("to")
 
 	var (
 		points []models.ChartPoint
@@ -121,7 +121,7 @@ func (h *AnalyticsHandler) Chart(c *fiber.Ctx) error {
 
 	if fromStr != "" && toStr != "" {
 		from, errF := time.Parse(time.RFC3339, fromStr)
-		to, errT   := time.Parse(time.RFC3339, toStr)
+		to, errT := time.Parse(time.RFC3339, toStr)
 		if errF != nil || errT != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid from/to, use RFC3339"})
 		}

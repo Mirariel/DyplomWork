@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"errors"
+
 	"github.com/gofiber/fiber/v2"
 	"github.com/okochadmytro/tradetracker/internal/middleware"
 	"github.com/okochadmytro/tradetracker/internal/models"
@@ -25,13 +27,16 @@ func NewBotHandler(
 
 // createBotRequest — тіло POST /api/bots
 type createBotRequest struct {
-	Exchange   string  `json:"exchange"     validate:"required,oneof=binance okx bybit"`
-	Symbol     string  `json:"symbol"       validate:"required,min=2,max=10"`
-	Category   string  `json:"category"     validate:"required,oneof=spot futures"`
-	PriceLow   float64 `json:"price_low"    validate:"required,gt=0"`
-	PriceHigh  float64 `json:"price_high"   validate:"required,gt=0"`
-	Grids      int     `json:"grids"        validate:"required,min=2,max=100"`
-	QtyPerGrid float64 `json:"qty_per_grid" validate:"required,gt=0"`
+	// CredentialID — опційно (нове поле, не ламає старих клієнтів);
+	// обов'язкове, якщо в користувача кілька ключів на цій біржі.
+	CredentialID int64   `json:"credential_id"`
+	Exchange     string  `json:"exchange"     validate:"required,oneof=binance okx bybit"`
+	Symbol       string  `json:"symbol"       validate:"required,min=2,max=10"`
+	Category     string  `json:"category"     validate:"required,oneof=spot futures"`
+	PriceLow     float64 `json:"price_low"    validate:"required,gt=0"`
+	PriceHigh    float64 `json:"price_high"   validate:"required,gt=0"`
+	Grids        int     `json:"grids"        validate:"required,min=2,max=100"`
+	QtyPerGrid   float64 `json:"qty_per_grid" validate:"required,gt=0"`
 }
 
 // POST /api/bots — створити бота (не запускає автоматично)
@@ -56,15 +61,21 @@ func (h *BotHandler) Create(c *fiber.Ctx) error {
 		})
 	}
 
+	credID, err := h.bots.ResolveCredential(userID, req.Exchange, req.CredentialID)
+	if err != nil {
+		return credentialError(c, err)
+	}
+
 	b := &models.Bot{
-		UserID:     userID,
-		Exchange:   req.Exchange,
-		Symbol:     req.Symbol,
-		Category:   req.Category,
-		PriceLow:   req.PriceLow,
-		PriceHigh:  req.PriceHigh,
-		Grids:      req.Grids,
-		QtyPerGrid: req.QtyPerGrid,
+		CredentialID: &credID,
+		UserID:       userID,
+		Exchange:     req.Exchange,
+		Symbol:       req.Symbol,
+		Category:     req.Category,
+		PriceLow:     req.PriceLow,
+		PriceHigh:    req.PriceHigh,
+		Grids:        req.Grids,
+		QtyPerGrid:   req.QtyPerGrid,
 	}
 	if err := h.bots.Create(b); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "db error"})
@@ -164,4 +175,16 @@ func (h *BotHandler) Delete(c *fiber.Ctx) error {
 	errMsg := "deleted"
 	_ = h.bots.SetStatus(int64(id), "stopped", &errMsg)
 	return c.JSON(fiber.Map{"status": "deleted", "id": id})
+}
+
+// credentialError — відповідь на помилку визначення API-ключа для бота.
+func credentialError(c *fiber.Ctx, err error) error {
+	switch {
+	case errors.Is(err, models.ErrCredentialAmbiguous):
+		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{"error": err.Error()})
+	case errors.Is(err, models.ErrCredentialNotFound):
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	default:
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "db error"})
+	}
 }

@@ -7,9 +7,10 @@ import (
 	"github.com/okochadmytro/tradetracker/internal/models"
 )
 
-func newTestDCABot(userID int64, nextBuyAt time.Time) *models.DCABot {
+func newTestDCABot(t *testing.T, userID int64, nextBuyAt time.Time) *models.DCABot {
 	return &models.DCABot{
 		UserID:        userID,
+		CredentialID:  credentialFor(t, userID, "okx"),
 		Exchange:      "okx",
 		Symbol:        "BTC",
 		Category:      "spot",
@@ -24,7 +25,7 @@ func TestDCABotRepository_CreateAndGet(t *testing.T) {
 	user := createTestUser(t, "d1")
 	repo := models.NewDCABotRepository(testDB)
 
-	b := newTestDCABot(user.ID, time.Now().Add(time.Hour))
+	b := newTestDCABot(t, user.ID, time.Now().Add(time.Hour))
 	if err := repo.Create(b); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -52,7 +53,7 @@ func TestDCABotRepository_GetByID_WrongUser(t *testing.T) {
 	user := createTestUser(t, "d2")
 	repo := models.NewDCABotRepository(testDB)
 
-	b := newTestDCABot(user.ID, time.Now().Add(time.Hour))
+	b := newTestDCABot(t, user.ID, time.Now().Add(time.Hour))
 	_ = repo.Create(b)
 
 	if _, err := repo.GetByID(b.ID, user.ID+1); err == nil {
@@ -66,7 +67,7 @@ func TestDCABotRepository_ListByUser(t *testing.T) {
 	repo := models.NewDCABotRepository(testDB)
 
 	for range 3 {
-		_ = repo.Create(newTestDCABot(user.ID, time.Now().Add(time.Hour)))
+		_ = repo.Create(newTestDCABot(t, user.ID, time.Now().Add(time.Hour)))
 	}
 
 	list, err := repo.ListByUser(user.ID)
@@ -84,7 +85,7 @@ func TestDCABotRepository_ListDue(t *testing.T) {
 	repo := models.NewDCABotRepository(testDB)
 
 	// Due bot: next_buy_at 2 days in the past (safe regardless of server timezone).
-	due := newTestDCABot(user.ID, time.Now().Add(-48*time.Hour))
+	due := newTestDCABot(t, user.ID, time.Now().Add(-48*time.Hour))
 	if err := repo.Create(due); err != nil {
 		t.Fatalf("Create due: %v", err)
 	}
@@ -93,7 +94,7 @@ func TestDCABotRepository_ListDue(t *testing.T) {
 	}
 
 	// Not-due bot: next_buy_at 2 days in the future.
-	notDue := newTestDCABot(user.ID, time.Now().Add(48*time.Hour))
+	notDue := newTestDCABot(t, user.ID, time.Now().Add(48*time.Hour))
 	if err := repo.Create(notDue); err != nil {
 		t.Fatalf("Create notDue: %v", err)
 	}
@@ -102,7 +103,7 @@ func TestDCABotRepository_ListDue(t *testing.T) {
 	}
 
 	// Stopped bot with past time — should NOT appear (wrong status).
-	stopped := newTestDCABot(user.ID, time.Now().Add(-48*time.Hour))
+	stopped := newTestDCABot(t, user.ID, time.Now().Add(-48*time.Hour))
 	if err := repo.Create(stopped); err != nil {
 		t.Fatalf("Create stopped: %v", err)
 	}
@@ -128,7 +129,7 @@ func TestDCABotRepository_SetStatus(t *testing.T) {
 	user := createTestUser(t, "d5")
 	repo := models.NewDCABotRepository(testDB)
 
-	b := newTestDCABot(user.ID, time.Now().Add(time.Hour))
+	b := newTestDCABot(t, user.ID, time.Now().Add(time.Hour))
 	_ = repo.Create(b)
 
 	if err := repo.SetStatus(b.ID, "running", nil); err != nil {
@@ -155,7 +156,7 @@ func TestDCABotRepository_RecordBuy(t *testing.T) {
 	user := createTestUser(t, "d6")
 	repo := models.NewDCABotRepository(testDB)
 
-	b := newTestDCABot(user.ID, time.Now().Add(-time.Hour))
+	b := newTestDCABot(t, user.ID, time.Now().Add(-time.Hour))
 	_ = repo.Create(b)
 	_ = repo.SetStatus(b.ID, "running", nil)
 

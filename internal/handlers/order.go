@@ -148,7 +148,7 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 		Side:         req.Side,
 		Type:         req.Type,
 		Category:     req.Category,
-		Leverage:     leverage,
+		Leverage:     models.NewNullLeverage(leverage),
 		Quantity:     quantity,
 		Price:        req.Price,
 		Status:       "new",
