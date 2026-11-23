@@ -1,10 +1,12 @@
 import { useState, useEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { RefreshCw, ChevronLeft, ChevronRight, X, BarChart3 } from 'lucide-react'
+import { RefreshCw, X, BarChart3 } from 'lucide-react'
 import { getFuturesPositions, getHistory, getSummary, type FuturesPosition, type HistoryEntry } from '../api'
 import ExchangeSelector from '../components/ExchangeSelector'
 import PositionsTable from '../components/PositionsTable'
 import StatsPanel from '../components/StatsPanel'
+import Pagination from '../components/Pagination'
+import { pageToOffset } from '../lib/pagination'
 import { isLong } from '../lib/side'
 import { fmt$, fmtDate, fmtPct, parseLeverage, calcRoi, calcRR } from '../lib/format'
 import { useAppliedFilter } from '../lib/useAppliedFilter'
@@ -75,27 +77,6 @@ function PnlCell({ pnl, margin }: { pnl: number; margin: number }) {
   )
 }
 
-function Pagination({ page, totalPages, total, offset, limit, setOffset }: {
-  page: number; totalPages: number; total: number; offset: number; limit: number; setOffset: (fn: (o: number) => number) => void
-}) {
-  if (totalPages <= 1) return null
-  return (
-    <div className="flex items-center justify-between px-4 py-2 border-t border-slate-700">
-      <p className="text-xs text-slate-400">{page} / {totalPages} ({total})</p>
-      <div className="flex gap-2">
-        <button disabled={offset === 0} onClick={() => setOffset((o) => Math.max(0, o - limit))}
-          className="p-1.5 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-40 text-slate-300">
-          <ChevronLeft size={14} />
-        </button>
-        <button disabled={offset + limit >= total} onClick={() => setOffset((o) => o + limit)}
-          className="p-1.5 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-40 text-slate-300">
-          <ChevronRight size={14} />
-        </button>
-      </div>
-    </div>
-  )
-}
-
 // ─── Open Positions Panel ────────────────────────────────────────────────────
 
 function OpenPositionsPanel() {
@@ -160,8 +141,8 @@ function OpenPositionsPanel() {
         )}
       </div>
 
-      <Pagination page={page} totalPages={totalPages} total={total}
-        offset={offset} limit={OPEN_PAGE_SIZE} setOffset={setOffset} />
+      <Pagination page={page} totalPages={totalPages} total={total} compact
+        onPageChange={(p) => setOffset(pageToOffset(p, OPEN_PAGE_SIZE))} />
     </div>
   )
 }
@@ -353,8 +334,8 @@ function HistoryPanel() {
         </table>
       </div>
 
-      <Pagination page={page} totalPages={totalPages} total={total}
-        offset={offset} limit={HISTORY_PAGE_SIZE} setOffset={setOffset} />
+      <Pagination page={page} totalPages={totalPages} total={total} unit="угод" compact
+        onPageChange={(p) => setOffset(pageToOffset(p, HISTORY_PAGE_SIZE))} />
     </div>
   )
 }

@@ -1,7 +1,7 @@
 import { useState, useRef, type FormEvent } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  Trash2, Plus, ChevronLeft, ChevronRight, Check, X,
+  Trash2, Plus, Check, X,
   TrendingUp, Pencil, ExternalLink,
 } from 'lucide-react'
 import {
@@ -16,6 +16,8 @@ import PriceChart from '../components/PriceChart'
 import ExchangeSelector from '../components/ExchangeSelector'
 import PositionsTable from '../components/PositionsTable'
 import StatsPanel from '../components/StatsPanel'
+import Pagination from '../components/Pagination'
+import { pageToOffset } from '../lib/pagination'
 import { isLong as isLongSide } from '../lib/side'
 import { fmt$ as fmt$Lib, fmtDate as fmtDateLib, fmtPct as fmtPctLib, parseLeverage, calcRoi, calcRR } from '../lib/format'
 import { useAppliedFilter } from '../lib/useAppliedFilter'
@@ -572,21 +574,8 @@ function HistoryTab() {
           </table>
         </div>
 
-        {totalPages > 1 && (
-          <div className="flex items-center justify-between px-4 py-3 border-t border-slate-700">
-            <p className="text-xs text-slate-400">Сторінка {page} з {totalPages} ({total} угод)</p>
-            <div className="flex gap-2">
-              <button disabled={offset === 0} onClick={() => setOffset((o) => Math.max(0, o - LIMIT))}
-                className="p-1.5 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-40 text-slate-300">
-                <ChevronLeft size={16} />
-              </button>
-              <button disabled={offset + LIMIT >= total} onClick={() => setOffset((o) => o + LIMIT)}
-                className="p-1.5 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-40 text-slate-300">
-                <ChevronRight size={16} />
-              </button>
-            </div>
-          </div>
-        )}
+        <Pagination page={page} totalPages={totalPages} total={total} unit="угод"
+          onPageChange={(p) => setOffset(pageToOffset(p, LIMIT))} />
       </div>
 
       {/* Analytics sidebar */}
