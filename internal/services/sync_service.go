@@ -92,7 +92,7 @@ func (s *SyncService) logSyncError(err error, exchangeName, operation string, us
 
 // credWithKeys — розшифровані облікові дані однієї біржі
 type credWithKeys struct {
-	cred  models.ExternalApiCredential
+	cred  models.ApiCredential
 	creds exchange.Credentials
 }
 
@@ -460,7 +460,7 @@ func (s *SyncService) processSpotTrades(userID int64, trades []exchange.SpotTrad
 }
 
 func (s *SyncService) getCredentials(userID int64) ([]credWithKeys, error) {
-	var raw []models.ExternalApiCredential
+	var raw []models.ApiCredential
 	err := s.db.Select(&raw,
 		"SELECT * FROM external_api_credentials WHERE user_id = ? AND is_active = 1",
 		userID)
