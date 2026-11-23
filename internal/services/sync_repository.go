@@ -290,3 +290,17 @@ type historyRow struct {
 	OpenedAt     *string           `db:"opened_at"`
 	ClosedAt     string            `db:"closed_at"`
 }
+
+// oldestClosedMs — час найстарішої збереженої закритої угоди (Unix ms)
+// акаунту (credential_id); 0 — угод ще немає.
+func (r *syncRepository) oldestClosedMs(credentialID int64) (int64, error) {
+	var ms *int64
+	err := r.db.Get(&ms, `
+		SELECT CAST(UNIX_TIMESTAMP(MIN(closed_at)) * 1000 AS SIGNED)
+		FROM positions WHERE credential_id = ? AND status = 'closed' AND closed_at IS NOT NULL`,
+		credentialID)
+	if err != nil || ms == nil {
+		return 0, err
+	}
+	return *ms, nil
+}
