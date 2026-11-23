@@ -84,8 +84,10 @@ func applyMigrations(dsn string) error {
 	}
 	defer mig.Close()
 
-	if err := mig.Up(); err != nil && err != migrate.ErrNoChange {
-		return fmt.Errorf("migrate up: %w", err)
+	// Етап 1 рефакторингу v4: код моделей ще на схемі v3 → тести фіксуються
+	// на 000017. Етап 2 переводить їх на повну v4 (Up + datamigrate).
+	if err := mig.Migrate(17); err != nil && err != migrate.ErrNoChange {
+		return fmt.Errorf("migrate 17: %w", err)
 	}
 	return nil
 }
