@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useForm, FormProvider } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -19,6 +19,7 @@ import {
   advancedLimitSchema, trailingStopSchema, triggerSchema, scaledSchema,
 } from '../schemas'
 import type { OrderType } from '../types'
+import { defaultOrderValues, describeErrors, targetCredentialIds } from '../formState'
 import { z } from 'zod'
 
 function credLabel(c: Credential) {
@@ -57,8 +58,27 @@ export function OrderForm({ symbol, onSymbolChange: _onSymbolChange }: Props) {
   const activeCreds = credentials.filter((c) => c.is_active)
 
   const schema = SCHEMA_MAP[orderType]
-  const methods = useForm({ resolver: zodResolver(schema), mode: 'onChange' })
+  // defaultValues: схема вимагає ordType/side/category/tdMode/lever, а на екрані
+  // вони з'являються лише після кліку — без них форма ніколи не була валідною.
+  const methods = useForm({
+    resolver: zodResolver(schema),
+    mode: 'onChange',
+    defaultValues: defaultOrderValues('limit', symbol) as Record<string, unknown>,
+  })
   const { handleSubmit, register, watch, setValue, formState: { errors, isValid } } = methods
+
+  // symbol і credential_id живуть поза полями форми (пропс / селект ключа),
+  // але потрібні схемі — синхронізуємо їх у значення форми.
+  useEffect(() => {
+    setValue('symbol', symbol, { shouldValidate: true })
+  }, [symbol, setValue])
+
+  const selectTarget = (target: string) => {
+    setSelectedTarget(target)
+    setFeedback(null)
+    const ids = targetCredentialIds(target, groups)
+    setValue('credential_id', ids ? ids[0] : undefined, { shouldValidate: true })
+  }
 
   const category = watch('category') as 'spot' | 'futures' | undefined
 
@@ -75,15 +95,10 @@ export function OrderForm({ symbol, onSymbolChange: _onSymbolChange }: Props) {
   })
 
   // Resolve credential IDs from selected target
-  const resolveCredIDs = useCallback((): number[] | null => {
-    if (selectedTarget.startsWith('cred:')) return [parseInt(selectedTarget.slice(5))]
-    if (selectedTarget.startsWith('group:')) {
-      const gid = parseInt(selectedTarget.slice(6))
-      const g = groups.find((x) => x.id === gid)
-      return g ? g.member_ids : null
-    }
-    return null
-  }, [selectedTarget, groups])
+  const resolveCredIDs = useCallback(
+    (): number[] | null => targetCredentialIds(selectedTarget, groups),
+    [selectedTarget, groups],
+  )
 
   const onSubmit = handleSubmit((data) => {
     const credIDs = resolveCredIDs()
@@ -130,15 +145,19 @@ export function OrderForm({ symbol, onSymbolChange: _onSymbolChange }: Props) {
         orderMut.mutate(regularPayload as unknown as Parameters<typeof placeOrder>[0])
       }
     }
+  }, (formErrors) => {
+    // Невалідна форма більше не "мовчить": показуємо, що саме не так
+    // (частина полів не має власного місця для помилки на екрані).
+    const problems = describeErrors(formErrors as Record<string, unknown>)
+    setFeedback({ type: 'err', msg: problems.length ? `Check: ${problems.join('; ')}` : 'Check the form fields.' })
   })
 
   const handleTypeChange = (t: OrderType) => {
     setOrderType(t)
-    // Reset type-specific fields, preserve common ones
-    const side = watch('side')
-    const cat = watch('category')
-    const lever = watch('lever')
-    methods.reset({ ordType: t, side, category: cat, lever } as Record<string, unknown>)
+    // Скидаємо поля підформи, зберігаючи спільні (включно з size, symbol і ключем)
+    const keep = ['side', 'category', 'lever', 'tdMode', 'sz', 'symbol', 'credential_id']
+    const common = Object.fromEntries(keep.map((k) => [k, watch(k)]))
+    methods.reset({ ...defaultOrderValues(t, symbol), ...common, ordType: t } as Record<string, unknown>)
   }
 
   const isFutures = category === 'futures'
@@ -165,7 +184,7 @@ export function OrderForm({ symbol, onSymbolChange: _onSymbolChange }: Props) {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {/* API Key / Group */}
           <FieldWrap label="API Key / Group">
-            <SelectField value={selectedTarget} onChange={(e) => setSelectedTarget(e.target.value)} required>
+            <SelectField value={selectedTarget} onChange={(e) => selectTarget(e.target.value)} required>
               <option value="">Select...</option>
               {activeCreds.length > 0 && (
                 <optgroup label="API Keys">
@@ -207,7 +226,7 @@ export function OrderForm({ symbol, onSymbolChange: _onSymbolChange }: Props) {
           {/* Category */}
           <FieldWrap label="Category">
             <RadioGroup
-              value={watch('category') ?? 'futures'}
+              value={(watch('category') as string | undefined) ?? 'futures'}
               onChange={(v) => setValue('category', v as 'spot' | 'futures')}
               options={[{ value: 'spot', label: 'Spot' }, { value: 'futures', label: 'Futures' }]}
             />
@@ -229,7 +248,7 @@ export function OrderForm({ symbol, onSymbolChange: _onSymbolChange }: Props) {
           {isFutures && (
             <FieldWrap label="Margin Mode">
               <RadioGroup
-                value={watch('tdMode') ?? 'cross'}
+                value={(watch('tdMode') as string | undefined) ?? 'cross'}
                 onChange={(v) => setValue('tdMode', v as 'cross' | 'isolated')}
                 options={[
                   { value: 'cross', label: 'Cross' },
