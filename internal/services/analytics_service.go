@@ -122,15 +122,16 @@ func (s *AnalyticsService) calcSpotValueByExchange(userID int64) (map[string]flo
 		return nil, err
 	}
 
-	var livePrices map[string]float64
+	// Live-ціна біржі самого акаунту (а не загальна) — як і markets.current_price.
+	var livePrices map[string]map[string]float64
 	if s.prices != nil {
-		livePrices = s.prices.GetLivePrices(nil)
+		livePrices = s.prices.LivePricesAll()
 	}
 
 	result := make(map[string]float64)
 	for _, a := range assets {
 		price := a.CurrentPrice
-		if live, ok := livePrices[a.Symbol]; ok && live > 0 {
+		if live := marketPrice(a.Exchange, a.Symbol, livePrices); live > 0 {
 			price = live
 		}
 		result[a.Exchange] += a.Quantity * price

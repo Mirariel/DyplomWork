@@ -475,6 +475,8 @@ func (o *OKX) GetRecentTrades(creds Credentials, startMs, endMs int64) ([]SpotTr
 			Fee     string `json:"fee"`
 			FeeCcy  string `json:"feeCcy"`
 			Ts      string `json:"ts"`
+			OrdId   string `json:"ordId"`
+			TradeId string `json:"tradeId"`
 		} `json:"data"`
 	}
 
@@ -505,6 +507,9 @@ func (o *OKX) GetRecentTrades(creds Credentials, startMs, endMs int64) ([]SpotTr
 			Fee:      fee,
 			FeeAsset: t.FeeCcy,
 			TradedAt: parseInt64(t.Ts),
+
+			ExchangeOrderID: t.OrdId,
+			ExchangeTradeID: t.TradeId,
 		})
 	}
 	return result, nil

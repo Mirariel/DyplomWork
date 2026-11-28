@@ -143,6 +143,8 @@ Prometheus метрики (text/plain format).
 }]
 ```
 
+`has_passphrase` — `true`, якщо для ключа збережено passphrase (OKX).
+
 ---
 
 ### POST /api/portfolio/credentials
@@ -262,6 +264,9 @@ Prometheus метрики (text/plain format).
 
 **Помилки:** 400 (немає credentials), 422 (валідація), 502 (помилка біржі → status=rejected)
 
+`status` — один з `new`, `partial`, `filled`, `cancelled`, `rejected`. Ордери grid- і DCA-ботів
+мають додаткове поле `bot_id` і `client_order_id` (той самий id передається на біржу).
+
 ---
 
 ### GET /api/orders?status=new&credential_ids=1,2,3
@@ -341,26 +346,30 @@ Prometheus метрики (text/plain format).
 ## Grid Bots
 
 Бот автоматично купує/продає в заданому діапазоні цін. Перевірка кожні 10 секунд.
+Ордери бота записуються в `orders` (`bot_id`, `client_order_id`) і видні в `GET /api/orders`.
 
 ### POST /api/bots
 **Тіло:**
 ```json
 {
-  "exchange":   "binance",
-  "symbol":     "BTC",
-  "category":   "spot",
-  "lower_price": 60000,
-  "upper_price": 70000,
-  "grids":      10,
-  "total_usdt": 1000
+  "credential_id": 1,
+  "exchange":      "binance",
+  "symbol":        "BTCUSDT",
+  "category":      "spot",
+  "price_low":     60000,
+  "price_high":    70000,
+  "grids":         10,
+  "qty_per_grid":  0.001
 }
 ```
 
 | Поле | Опис |
 |---|---|
+| credential_id | Акаунт біржі з `/api/portfolio/credentials`. Обов'язкове, якщо на біржі кілька активних ключів (інакше **422** `credential_id is required`) |
+| exchange | binance, okx, bybit |
+| price_low / price_high | Діапазон цін сітки |
 | grids | Кількість рівнів сітки (2–100) |
-| total_usdt | Загальний бюджет в USDT |
-| lower_price / upper_price | Діапазон цін сітки |
+| qty_per_grid | Кількість монети на один рівень |
 
 **Відповідь 201:** об'єкт бота зі статусом `stopped`.
 
@@ -373,10 +382,11 @@ Prometheus метрики (text/plain format).
 Деталі бота + grid рівні.
 
 ### POST /api/bots/:id/start
-Запустити бота (status → running, виставляє buy-ордери по всіх рівнях).
+Запустити бота (status → running). Сторона кожного рівня визначається за поточною ціною
+**біржі бота**; ордери виставляються на всі рівні, крім поточного.
 
 ### POST /api/bots/:id/stop
-Зупинити бота (status → stopped, скасовує відкриті ордери).
+Зупинити бота (status → stopped, скасовує відкриті ордери; рядки `orders` → `cancelled`).
 
 ### DELETE /api/bots/:id
 Видалити бота (можна тільки зупиненого).
@@ -395,23 +405,26 @@ Prometheus метрики (text/plain format).
 
 ## DCA Bots
 
-Dollar-Cost Averaging: автоматична купівля активу за розкладом.
+Dollar-Cost Averaging: автоматична купівля активу за розкладом (ціна — біржі бота).
 
 ### POST /api/dca
 **Тіло:**
 ```json
 {
-  "exchange":    "binance",
-  "symbol":      "BTC",
-  "amount_usd":  100,
+  "credential_id":  1,
+  "exchange":       "binance",
+  "symbol":         "BTCUSDT",
+  "category":       "spot",
+  "amount_usd":     100,
   "interval_hours": 24
 }
 ```
 
 | Поле | Опис |
 |---|---|
+| credential_id | Як у grid-ботів: обов'язкове, якщо на біржі кілька ключів |
 | amount_usd | Сума в USDT на одну покупку |
-| interval_hours | Інтервал між покупками (в годинах) |
+| interval_hours | Інтервал між покупками (1–8760 год) |
 
 **Відповідь 201:** об'єкт DCA бота зі статусом `stopped`.
 
@@ -590,7 +603,7 @@ Dollar-Cost Averaging: автоматична купівля активу за �
 ## Spot Trades
 
 ### GET /api/spot-trades
-Список спот-угод (з БД, синхронізуються при `/sync/history`).
+Список спот-угод (таблиця `trades`, синхронізуються при `/sync/history`), найновіші першими, до 500. Ключі — snake_case; `traded_at` — Unix ms.
 
 | Параметр | Тип | Опис |
 |---|---|---|
@@ -602,7 +615,7 @@ Dollar-Cost Averaging: автоматична купівля активу за �
   "trades": [
     {
       "id": 1, "user_id": 7, "exchange": "okx",
-      "symbol": "BTCUSDT", "side": "buy",
+      "symbol": "BTC", "side": "buy",
       "quantity": 0.001, "price": 65000,
       "fee": 0.065, "fee_asset": "USDT",
       "traded_at": 1719216000000

@@ -122,6 +122,7 @@ export interface Order {
   id: number
   user_id: number
   credential_id?: number
+  bot_id?: number
   exchange: string
   symbol: string
   side: string

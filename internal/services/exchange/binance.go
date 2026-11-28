@@ -3,6 +3,7 @@ package exchange
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 )
 
@@ -209,6 +210,7 @@ func (b *Binance) GetRecentTrades(creds Credentials, startMs, endMs int64) ([]Sp
 		var resp []struct {
 			Symbol          string `json:"symbol"`
 			Id              int64  `json:"id"`
+			OrderId         int64  `json:"orderId"`
 			IsBuyer         bool   `json:"isBuyer"`
 			Qty             string `json:"qty"`
 			Price           string `json:"price"`
@@ -237,6 +239,9 @@ func (b *Binance) GetRecentTrades(creds Credentials, startMs, endMs int64) ([]Sp
 				Fee:      parseFloat(t.Commission),
 				FeeAsset: t.CommissionAsset,
 				TradedAt: t.Time,
+
+				ExchangeOrderID: strconv.FormatInt(t.OrderId, 10),
+				ExchangeTradeID: strconv.FormatInt(t.Id, 10),
 			})
 		}
 	}

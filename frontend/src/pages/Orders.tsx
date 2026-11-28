@@ -68,6 +68,7 @@ interface UnifiedRow {
   status: string
   createdAt: string
   cancellable: boolean
+  botId?: number
 }
 
 function mergeRows(orders: Order[], smartOrders: SmartOrder[]): UnifiedRow[] {
@@ -79,7 +80,9 @@ function mergeRows(orders: Order[], smartOrders: SmartOrder[]): UnifiedRow[] {
       type: o.type, quantity: o.quantity, price: o.price,
       priceLabel: o.price > 0 ? fmt$(o.price) : '—',
       status: o.status, createdAt: o.created_at,
-      cancellable: o.status === 'open' || o.status === 'new',
+      // ордери ботів скасовує сам бот (Stop), інакше сітка розсинхронізується
+      cancellable: !o.bot_id && (o.status === 'open' || o.status === 'new'),
+      botId: o.bot_id,
     })
   }
   for (const o of smartOrders) {
@@ -185,7 +188,10 @@ function OrdersList() {
                   </td>
                   <td className="px-4 py-3 text-slate-400 text-xs capitalize">{r.category}</td>
                   <td className="px-4 py-3 text-slate-400 text-xs">{r.leverage || '—'}</td>
-                  <td className="px-4 py-3 text-slate-300 capitalize text-xs">{r.type}</td>
+                  <td className="px-4 py-3 text-slate-300 capitalize text-xs whitespace-nowrap">
+                    {r.type}
+                    {r.botId && <span className="ml-1.5 normal-case text-[10px] px-1.5 py-0.5 rounded bg-indigo-900/50 text-indigo-300">bot #{r.botId}</span>}
+                  </td>
                   <td className="px-4 py-3 text-slate-300">{r.quantity}</td>
                   <td className="px-4 py-3 text-slate-300">{r.priceLabel}</td>
                   <td className="px-4 py-3"><StatusBadge status={r.status} /></td>

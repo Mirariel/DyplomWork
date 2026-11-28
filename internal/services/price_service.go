@@ -31,8 +31,9 @@ func NewPriceService(db *sqlx.DB, store cache.PriceStorer, logger *slog.Logger) 
 	}
 }
 
-// UpdatePrices оновлює current_price для переданих символів.
-// Ціни беруться паралельно з усіх бірж, пріоритет: Binance → OKX → Bybit.
+// UpdatePrices оновлює markets.current_price для ринків переданих символів.
+// Кожен ринок отримує ціну СВОЄЇ біржі (markets.exchange); якщо ця біржа
+// символ не котирує — загальну ціну з пріоритетом Binance → OKX → Bybit.
 func (ps *PriceService) UpdatePrices(symbols []string) error {
 	if len(symbols) == 0 {
 		return nil
@@ -40,38 +41,66 @@ func (ps *PriceService) UpdatePrices(symbols []string) error {
 
 	allPrices := ps.fetchAllPrices()
 
-	// Схема v4: ціни живуть у markets. Ціна, як і раніше, глобальна на символ
-	// (пріоритет Binance → OKX → Bybit) і проставляється всім ринкам цього
-	// базового активу — оцінка портфеля 1:1 з v3. Окремі ціни по біржах — TODO.
-	stmt, err := ps.db.Prepare(`
-		UPDATE markets m JOIN assets a ON a.id = m.base_asset_id
-		SET m.current_price = ?, m.price_updated_at = NOW()
-		WHERE a.symbol = ?`,
-	)
+	query, args, err := sqlx.In(`
+		SELECT m.id, m.exchange, a.symbol
+		FROM markets m JOIN assets a ON a.id = m.base_asset_id
+		WHERE a.symbol IN (?)`, symbols)
+	if err != nil {
+		return err
+	}
+	var markets []struct {
+		ID       int64  `db:"id"`
+		Exchange string `db:"exchange"`
+		Symbol   string `db:"symbol"`
+	}
+	if err := ps.db.Select(&markets, ps.db.Rebind(query), args...); err != nil {
+		return err
+	}
+
+	stmt, err := ps.db.Prepare(`UPDATE markets SET current_price = ?, price_updated_at = NOW() WHERE id = ?`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
 
-	stables := map[string]bool{
-		"USDT": true, "USDC": true, "DAI": true, "FDUSD": true, "BUSD": true, "USD": true,
-	}
-
-	for _, sym := range symbols {
-		search := strings.ReplaceAll(sym, "-", "")
-		if stables[search] {
-			if _, err := stmt.Exec(1.0, sym); err != nil {
-				ps.logger.Error("prices: update stable failed", "symbol", sym, "error", err)
-			}
+	for _, m := range markets {
+		price := marketPrice(m.Exchange, m.Symbol, allPrices)
+		if price <= 0 {
 			continue
 		}
-		if price := ps.resolvePrice(search, allPrices); price > 0 {
-			if _, err := stmt.Exec(price, sym); err != nil {
-				ps.logger.Error("prices: update failed", "symbol", sym, "price", price, "error", err)
-			}
+		if _, err := stmt.Exec(price, m.ID); err != nil {
+			ps.logger.Error("prices: update failed", "market_id", m.ID, "exchange", m.Exchange, "symbol", m.Symbol, "error", err)
 		}
 	}
 	return nil
+}
+
+// stableSymbols — ціна завжди 1 USD.
+var stableSymbols = map[string]bool{
+	"USDT": true, "USDC": true, "DAI": true, "FDUSD": true, "BUSD": true, "USD": true,
+}
+
+// marketPrice — ціна символу на конкретній біржі; fallback — пріоритет бірж.
+func marketPrice(exchangeName, symbol string, all map[string]map[string]float64) float64 {
+	search := strings.ReplaceAll(strings.ToUpper(symbol), "-", "")
+	if stableSymbols[search] {
+		return 1.0
+	}
+	if p := priceOn(all[exchangeName], search); p > 0 {
+		return p
+	}
+	return resolvePriceIn(search, all)
+}
+
+// priceOn — ціна символу в мапі однієї біржі ("BTCUSDT" або "BTC").
+func priceOn(prices map[string]float64, symbol string) float64 {
+	if p, ok := prices[symbol+"USDT"]; ok && p > 0 {
+		return p
+	}
+	if p, ok := prices[symbol]; ok && p > 0 {
+		return p
+	}
+	return 0
 }
 
 // UpdateAllAssets оновлює ціни для всіх символів, що мають ринок у markets.
@@ -186,15 +215,25 @@ func (ps *PriceService) fetchAllPrices() map[string]map[string]float64 {
 
 // resolvePrice — пріоритет Binance → OKX → Bybit.
 func (ps *PriceService) resolvePrice(symbol string, all map[string]map[string]float64) float64 {
-	priority := []string{"binance", "okx", "bybit"}
-	for _, name := range priority {
-		prices := all[name]
-		if p, ok := prices[symbol+"USDT"]; ok && p > 0 {
-			return p
-		}
-		if p, ok := prices[symbol]; ok && p > 0 {
+	return resolvePriceIn(symbol, all)
+}
+
+func resolvePriceIn(symbol string, all map[string]map[string]float64) float64 {
+	for _, name := range []string{"binance", "okx", "bybit"} {
+		if p := priceOn(all[name], symbol); p > 0 {
 			return p
 		}
 	}
 	return 0
+}
+
+// LivePriceFor — поточна ціна символу на конкретній біржі (з кешу),
+// fallback — пріоритет бірж. 0 — ціни немає.
+func (ps *PriceService) LivePriceFor(exchangeName, symbol string) float64 {
+	return marketPrice(exchangeName, symbol, ps.fetchAllPrices())
+}
+
+// LivePricesAll — ціни всіх бірж (exchange → symbol → price) з кешу.
+func (ps *PriceService) LivePricesAll() map[string]map[string]float64 {
+	return ps.fetchAllPrices()
 }

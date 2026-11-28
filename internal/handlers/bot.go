@@ -124,9 +124,9 @@ func (h *BotHandler) Start(c *fiber.Ctx) error {
 	}
 
 	// Отримуємо поточну ціну для визначення сторони ордерів
-	prices := h.prices.GetLivePrices([]string{bot.Symbol})
-	currentPrice, ok := prices[bot.Symbol]
-	if !ok || currentPrice <= 0 {
+	// Ціна біржі самого бота (fallback — пріоритет бірж)
+	currentPrice := h.prices.LivePriceFor(bot.Exchange, bot.Symbol)
+	if currentPrice <= 0 {
 		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{
 			"error": "cannot get current price for " + bot.Symbol,
 		})

@@ -1,0 +1,1 @@
+ALTER TABLE orders MODIFY status VARCHAR(20) NOT NULL DEFAULT 'new';

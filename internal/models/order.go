@@ -119,9 +119,24 @@ func (r *OrderRepository) ListByUser(userID int64, status string) ([]Order, erro
 func (r *OrderRepository) UpdateStatus(id int64, exchangeOrderID, status string, filledQty, avgPrice float64) error {
 	_, err := r.db.Exec(`
 		UPDATE orders
-		SET exchange_order_id = ?, status = ?, filled_qty = ?, avg_price = ?
+		SET exchange_order_id = ?, status = COALESCE(NULLIF(?, ''), status), filled_qty = ?, avg_price = ?
 		WHERE id = ?`,
 		exchangeOrderID, status, filledQty, avgPrice, id,
+	)
+	return err
+}
+
+// UpdateStatusByExchangeID — оновлення ордера акаунту за id біржового ордера
+// (ордери ботів: статус дізнаємось опитуванням біржі). filled_qty / avg_price
+// не перезаписуються нулями, якщо біржа їх не віддала.
+func (r *OrderRepository) UpdateStatusByExchangeID(credentialID int64, exchangeOrderID, status string, filledQty, avgPrice float64) error {
+	_, err := r.db.Exec(`
+		UPDATE orders
+		SET status     = COALESCE(NULLIF(?, ''), status),
+		    filled_qty = IF(? > 0, ?, filled_qty),
+		    avg_price  = IF(? > 0, ?, avg_price)
+		WHERE credential_id = ? AND exchange_order_id = ?`,
+		status, filledQty, filledQty, avgPrice, avgPrice, credentialID, exchangeOrderID,
 	)
 	return err
 }

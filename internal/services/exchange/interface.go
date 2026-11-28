@@ -59,6 +59,11 @@ type SpotTrade struct {
 	Fee       float64
 	FeeAsset  string
 	TradedAt  int64 // Unix timestamp ms
+
+	// Ідентифікатори біржі (порожньо, якщо біржа не віддала): id ордера —
+	// для прив'язки fill до рядка orders; id угоди — trades.exchange_trade_id.
+	ExchangeOrderID string
+	ExchangeTradeID string
 }
 
 // SpotTrader — опціональний інтерфейс для отримання спот-угод.
