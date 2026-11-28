@@ -25,7 +25,8 @@ cp .env.example .env   # заповнити JWT_SECRET і APP_KEY
 docker compose up --build -d
 ```
 
-Окрема база для експериментів, щоб не чіпати робочу `tradetracker_go`:
+Ім'я бази задає `DB_NAME` (за замовчуванням `tradetracker_go`). Зараз дані проєкту лежать у
+`tradetracker_v4_demo`, тож стек запускається так:
 `DB_NAME=tradetracker_v4_demo docker compose up --build -d`.
 
 Що підіймається автоматично (11 контейнерів; `migrate` завершується після міграцій):

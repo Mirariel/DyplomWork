@@ -126,12 +126,14 @@ JSON-формат відповідей збережено: `leverage` лишив
 | Суфікс `-OFFyyyymmdd-n` OKX | Зроблено: `normalizeSymbol` його прибирає; `000021` зливає наявні ринки з базовим (дублікати угод видаляються, коментарі зберігаються) |
 | Документація | Оновлено `docs/architecture.md` (розділ «База даних») і `docs/api-reference.md` (боти, DCA, ордери, credentials, spot-trades); у листопаді 2026 — уся документація (гілка `docs/refresh`) |
 
-## Що далі після злиття
+## Стан (28.11.2026)
 
-1. Злити PR ланцюжка v4 у `master` по черзі, з merge-комітами.
-2. На проді: бекап → підрахунок дублікатів ключів → `migrate up` → `migrate-data -report` →
-   розбір `_migration_manual_review` → `migrate-data -apply-resolved`.
-3. Лише після перевірки даних — `migrations/manual/001` → `002` → `003` (див. `migrations/manual/README.md`).
+- Усі гілки v4 злито в `master`.
+- Локальні бази `tradetracker_go` (порожня) і `tradetracker_v4_demo` (робочі дані): бекап → `migrate up`
+  (версія 22) → `migrate-data -report` (0 рядків на розбір, 0 рядків без `credential_id`, таблиці v3
+  порожні) → `manual/001`, `002`, `003`. Після цього API і синк перевірено, помилок немає.
+- Для будь-якої іншої бази зі старими даними порядок той самий: бекап → підрахунок дублікатів ключів →
+  `migrate up` → `migrate-data -report` → розбір → `-apply-resolved` → `manual/001` → `002` → `003`.
 
 ## Перевірка
 

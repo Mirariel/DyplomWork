@@ -322,7 +322,7 @@ StrictMode у dev-режимі монтує компонент двічі, фл�
 
 **Урок.** Власний компонент поля для `register()` обов'язково має прокидати `ref`.
 
-**Тести:** `frontend/src/orders/formState.test.ts`
+**Тести:** `frontend/src/orders/__tests__/formState.test.ts`
 
 ---
 

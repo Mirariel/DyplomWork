@@ -316,8 +316,6 @@ DyplomWork/
 └── docker-compose.yml          — 11 сервісів: db, redis, nats, migrate, 4 × Go, frontend, prometheus, grafana
 ```
 
-> `Pagination` і `lib/pagination.ts` з'являються після злиття гілки `feat/history-page-jump`.
-
 ---
 
 ## Шари архітектури
