@@ -5,6 +5,7 @@
 # Build artifacts
 bin/
 *.exe
+*.exe~
 *.test
 
 # Storage
