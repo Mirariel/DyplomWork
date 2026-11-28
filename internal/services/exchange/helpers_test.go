@@ -173,6 +173,9 @@ func TestNormalizeSymbol(t *testing.T) {
 		{"ETH-BTC", "ETH"},
 		{"BNBUSDT", "BNB"},
 		{"BTC-USDC-SWAP", "BTC"},
+		{"GRAM-USDT-SWAP-OFF20260616-2", "GRAM"},
+		{"GRAM-USDT-SWAP-OFF20260616", "GRAM"},
+		{"XYZ-USDT-OFF20250101-1", "XYZ"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {

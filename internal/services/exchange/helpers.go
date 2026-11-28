@@ -6,6 +6,7 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -42,6 +43,10 @@ func nowMs() int64 {
 	return time.Now().UnixMilli()
 }
 
+// okxDelistedSuffix — суфікс делістингованого інструменту OKX:
+// "GRAM-USDT-SWAP-OFF20260616-2" → "GRAM-USDT-SWAP".
+var okxDelistedSuffix = regexp.MustCompile(`-OFF[0-9]{8}(-[0-9]+)?$`)
+
 // normalizeSymbol перетворює символ будь-якої біржі до базового тікера.
 // "BTC-USDT-SWAP" → "BTC", "BTCUSDT" → "BTC", "BTC_USDT" → "BTC"
 func normalizeSymbol(symbol string) string {
@@ -53,6 +58,7 @@ func normalizeSymbol(symbol string) string {
 		"USDT", "USDC", "BUSD", "FDUSD",
 	}
 	s := strings.ToUpper(strings.TrimSpace(symbol))
+	s = okxDelistedSuffix.ReplaceAllString(s, "")
 	for _, suf := range suffixes {
 		if strings.HasSuffix(s, suf) {
 			s = strings.TrimSuffix(s, suf)
