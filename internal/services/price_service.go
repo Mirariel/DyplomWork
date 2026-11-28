@@ -13,7 +13,7 @@ import (
 
 const priceTTL = 30 * time.Second
 
-// PriceService — отримує актуальні ціни з бірж і оновлює таблицю assets.
+// PriceService — отримує актуальні ціни з бірж і оновлює markets.current_price.
 // Ціни кешуються через cache.PriceStorer (memory або Redis — залежить від DI).
 type PriceService struct {
 	db        *sqlx.DB
@@ -40,8 +40,13 @@ func (ps *PriceService) UpdatePrices(symbols []string) error {
 
 	allPrices := ps.fetchAllPrices()
 
-	stmt, err := ps.db.Prepare(
-		"UPDATE assets SET current_price = ?, price_updated_at = NOW() WHERE symbol = ?",
+	// Схема v4: ціни живуть у markets. Ціна, як і раніше, глобальна на символ
+	// (пріоритет Binance → OKX → Bybit) і проставляється всім ринкам цього
+	// базового активу — оцінка портфеля 1:1 з v3. Окремі ціни по біржах — TODO.
+	stmt, err := ps.db.Prepare(`
+		UPDATE markets m JOIN assets a ON a.id = m.base_asset_id
+		SET m.current_price = ?, m.price_updated_at = NOW()
+		WHERE a.symbol = ?`,
 	)
 	if err != nil {
 		return err
@@ -69,11 +74,12 @@ func (ps *PriceService) UpdatePrices(symbols []string) error {
 	return nil
 }
 
-// UpdateAllAssets оновлює ціни для всіх символів що є в таблиці assets.
+// UpdateAllAssets оновлює ціни для всіх символів, що мають ринок у markets.
 // Використовується фоновим scheduler'ом.
 func (ps *PriceService) UpdateAllAssets() error {
 	var symbols []string
-	if err := ps.db.Select(&symbols, "SELECT DISTINCT symbol FROM assets"); err != nil {
+	if err := ps.db.Select(&symbols,
+		"SELECT DISTINCT a.symbol FROM markets m JOIN assets a ON a.id = m.base_asset_id"); err != nil {
 		return err
 	}
 	return ps.UpdatePrices(symbols)

@@ -89,7 +89,7 @@ func (h *SmartOrderHandler) Create(c *fiber.Ctx) error {
 		Symbol:       req.Symbol,
 		Side:         req.Side,
 		Category:     req.Category,
-		Leverage:     leverage,
+		Leverage:     models.NewNullLeverage(leverage),
 		Quantity:     req.Quantity,
 		Type:         req.Type,
 		TriggerPrice: req.TriggerPrice,

@@ -29,6 +29,9 @@ func (o *OKX) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOrder,
 		"ordType": okxOrderType(req.Type),
 		"sz":      fmt.Sprintf("%.8f", req.Quantity),
 	}
+	if req.ClientOrderID != "" {
+		body["clOrdId"] = req.ClientOrderID
+	}
 	if req.Type == OrderTypeLimit {
 		body["px"] = fmt.Sprintf("%.8f", req.Price)
 	}

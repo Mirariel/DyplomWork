@@ -6,16 +6,17 @@ import (
 	"github.com/okochadmytro/tradetracker/internal/models"
 )
 
-func newTestBot(userID int64) *models.Bot {
+func newTestBot(t *testing.T, userID int64) *models.Bot {
 	return &models.Bot{
-		UserID:     userID,
-		Exchange:   "bybit",
-		Symbol:     "ETH",
-		Category:   "spot",
-		PriceLow:   2000.0,
-		PriceHigh:  3000.0,
-		Grids:      5,
-		QtyPerGrid: 0.1,
+		UserID:       userID,
+		CredentialID: credentialFor(t, userID, "bybit"),
+		Exchange:     "bybit",
+		Symbol:       "ETH",
+		Category:     "spot",
+		PriceLow:     2000.0,
+		PriceHigh:    3000.0,
+		Grids:        5,
+		QtyPerGrid:   0.1,
 	}
 }
 
@@ -24,7 +25,7 @@ func TestBotRepository_CreateAndGet(t *testing.T) {
 	user := createTestUser(t, "b1")
 	repo := models.NewBotRepository(testDB)
 
-	b := newTestBot(user.ID)
+	b := newTestBot(t, user.ID)
 	if err := repo.Create(b); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -52,7 +53,7 @@ func TestBotRepository_GetByID_WrongUser(t *testing.T) {
 	user := createTestUser(t, "b2")
 	repo := models.NewBotRepository(testDB)
 
-	b := newTestBot(user.ID)
+	b := newTestBot(t, user.ID)
 	_ = repo.Create(b)
 
 	if _, err := repo.GetByID(b.ID, user.ID+1); err == nil {
@@ -65,8 +66,8 @@ func TestBotRepository_ListByUser(t *testing.T) {
 	user := createTestUser(t, "b3")
 	repo := models.NewBotRepository(testDB)
 
-	_ = repo.Create(newTestBot(user.ID))
-	_ = repo.Create(newTestBot(user.ID))
+	_ = repo.Create(newTestBot(t, user.ID))
+	_ = repo.Create(newTestBot(t, user.ID))
 
 	list, err := repo.ListByUser(user.ID)
 	if err != nil {
@@ -82,7 +83,7 @@ func TestBotRepository_SetStatusAndListRunning(t *testing.T) {
 	user := createTestUser(t, "b4")
 	repo := models.NewBotRepository(testDB)
 
-	b := newTestBot(user.ID)
+	b := newTestBot(t, user.ID)
 	_ = repo.Create(b)
 
 	running, _ := repo.ListRunning()
@@ -118,7 +119,7 @@ func TestBotRepository_AddProfit(t *testing.T) {
 	user := createTestUser(t, "b5")
 	repo := models.NewBotRepository(testDB)
 
-	b := newTestBot(user.ID)
+	b := newTestBot(t, user.ID)
 	_ = repo.Create(b)
 
 	_ = repo.AddProfit(b.ID, 10.5)
@@ -135,7 +136,7 @@ func TestBotRepository_Grids(t *testing.T) {
 	user := createTestUser(t, "b6")
 	repo := models.NewBotRepository(testDB)
 
-	b := newTestBot(user.ID)
+	b := newTestBot(t, user.ID)
 	_ = repo.Create(b)
 
 	oid1 := "EX-G-001"

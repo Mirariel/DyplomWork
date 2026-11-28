@@ -6,27 +6,49 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-// Order — запис ордеру в БД.
+// Order — ордер (намір). Фактичні виконання — у trades.
+//
+// Власні колонки orders (v4): credential_id, market_id, bot_id,
+// client_order_id, pos_side, leverage, archived_at.
+// UserID / Exchange / Symbol / Category — з JOIN api_credentials і markets;
+// при Create вони використовуються лише для пошуку/створення market_id.
+// JSON-формат відповіді збережено (нові поля — додаткові).
 type Order struct {
-	ID               int64      `db:"id"                 json:"id"`
-	UserID           int64      `db:"user_id"            json:"-"`
-	CredentialID     *int64     `db:"credential_id"      json:"credential_id,omitempty"`
-	Exchange         string     `db:"exchange"           json:"exchange"`
-	ExchangeOrderID  string     `db:"exchange_order_id"  json:"exchange_order_id"`
-	Symbol           string     `db:"symbol"             json:"symbol"`
-	Side             string     `db:"side"               json:"side"`
-	Type             string     `db:"type"               json:"type"`
-	Category         string     `db:"category"           json:"category"`
-	Leverage         string     `db:"leverage"           json:"leverage"`
-	Quantity         float64    `db:"quantity"           json:"quantity"`
-	Price            float64    `db:"price"              json:"price"`
-	FilledQty        float64    `db:"filled_qty"         json:"filled_qty"`
-	AvgPrice         float64    `db:"avg_price"          json:"avg_price"`
-	Status           string     `db:"status"             json:"status"`
-	ErrorMessage     *string    `db:"error_message"      json:"error_message,omitempty"`
-	CreatedAt        time.Time  `db:"created_at"         json:"created_at"`
-	UpdatedAt        time.Time  `db:"updated_at"         json:"updated_at"`
+	ID              int64        `db:"id"                json:"id"`
+	CredentialID    *int64       `db:"credential_id"     json:"credential_id,omitempty"`
+	MarketID        int64        `db:"market_id"         json:"market_id"`
+	BotID           *int64       `db:"bot_id"            json:"bot_id,omitempty"`
+	ExchangeOrderID string       `db:"exchange_order_id" json:"exchange_order_id"`
+	ClientOrderID   *string      `db:"client_order_id"   json:"client_order_id,omitempty"`
+	Side            string       `db:"side"              json:"side"`
+	PosSide         *PosSide     `db:"pos_side"          json:"pos_side,omitempty"`
+	Type            string       `db:"type"              json:"type"`
+	Leverage        NullLeverage `db:"leverage"          json:"leverage"`
+	Quantity        float64      `db:"quantity"          json:"quantity"`
+	Price           float64      `db:"price"             json:"price"`
+	FilledQty       float64      `db:"filled_qty"        json:"filled_qty"`
+	AvgPrice        float64      `db:"avg_price"         json:"avg_price"`
+	Status          string       `db:"status"            json:"status"`
+	ErrorMessage    *string      `db:"error_message"     json:"error_message,omitempty"`
+	ArchivedAt      *time.Time   `db:"archived_at"       json:"archived_at,omitempty"`
+	CreatedAt       time.Time    `db:"created_at"        json:"created_at"`
+	UpdatedAt       time.Time    `db:"updated_at"        json:"updated_at"`
+
+	// JOIN api_credentials / markets
+	UserID   int64  `db:"user_id"  json:"-"`
+	Exchange string `db:"exchange" json:"exchange"`
+	Symbol   string `db:"symbol"   json:"symbol"`
+	Category string `db:"category" json:"category"`
 }
+
+const orderSelect = `
+	SELECT o.id, o.credential_id, o.market_id, o.bot_id, COALESCE(o.exchange_order_id, '') AS exchange_order_id,
+	       o.client_order_id, o.side, o.pos_side, o.type, o.leverage, o.quantity, o.price, o.filled_qty,
+	       o.avg_price, o.status, o.error_message, o.archived_at, o.created_at, o.updated_at,
+	       c.user_id, c.exchange, m.symbol, m.market_type AS category
+	FROM orders o
+	JOIN api_credentials c ON c.id = o.credential_id
+	JOIN markets m         ON m.id = o.market_id`
 
 // OrderRepository — всі DB-операції для ордерів.
 type OrderRepository struct {
@@ -37,15 +59,27 @@ func NewOrderRepository(db *sqlx.DB) *OrderRepository {
 	return &OrderRepository{db: db}
 }
 
-// Create зберігає новий ордер. Заповнює o.ID після вставки.
+// Create зберігає новий ордер. Заповнює o.ID (і o.MarketID, якщо 0 —
+// шукає/створює ринок за Exchange/Symbol/Category).
 func (r *OrderRepository) Create(o *Order) error {
+	if o.MarketID == 0 {
+		mID, err := GetOrCreateMarket(r.db, o.Exchange, o.Symbol, o.Category)
+		if err != nil {
+			return err
+		}
+		o.MarketID = mID
+	}
+	var exchangeOrderID *string
+	if o.ExchangeOrderID != "" {
+		exchangeOrderID = &o.ExchangeOrderID
+	}
 	res, err := r.db.Exec(`
 		INSERT INTO orders
-		    (user_id, credential_id, exchange, exchange_order_id, symbol, side, type, category, leverage,
-		     quantity, price, filled_qty, avg_price, status, error_message)
+		    (credential_id, market_id, bot_id, exchange_order_id, client_order_id, side, pos_side, type,
+		     leverage, quantity, price, filled_qty, avg_price, status, error_message)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		o.UserID, o.CredentialID, o.Exchange, o.ExchangeOrderID, o.Symbol, o.Side, o.Type, o.Category, o.Leverage,
-		o.Quantity, o.Price, o.FilledQty, o.AvgPrice, o.Status, o.ErrorMessage,
+		o.CredentialID, o.MarketID, o.BotID, exchangeOrderID, o.ClientOrderID, o.Side, o.PosSide, o.Type,
+		o.Leverage, o.Quantity, o.Price, o.FilledQty, o.AvgPrice, o.Status, o.ErrorMessage,
 	)
 	if err != nil {
 		return err
@@ -60,8 +94,7 @@ func (r *OrderRepository) Create(o *Order) error {
 // GetByID повертає ордер за ID що належить user.
 func (r *OrderRepository) GetByID(id, userID int64) (*Order, error) {
 	var o Order
-	err := r.db.Get(&o,
-		"SELECT * FROM orders WHERE id = ? AND user_id = ?", id, userID)
+	err := r.db.Get(&o, orderSelect+" WHERE o.id = ? AND c.user_id = ?", id, userID)
 	return &o, err
 }
 
@@ -71,17 +104,18 @@ func (r *OrderRepository) ListByUser(userID int64, status string) ([]Order, erro
 	var err error
 	if status != "" {
 		err = r.db.Select(&orders,
-			"SELECT * FROM orders WHERE user_id = ? AND status = ? ORDER BY created_at DESC LIMIT 100",
+			orderSelect+" WHERE c.user_id = ? AND o.status = ? ORDER BY o.created_at DESC LIMIT 100",
 			userID, status)
 	} else {
 		err = r.db.Select(&orders,
-			"SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 100",
+			orderSelect+" WHERE c.user_id = ? ORDER BY o.created_at DESC LIMIT 100",
 			userID)
 	}
 	return orders, err
 }
 
 // UpdateStatus оновлює статус, exchange_order_id та fill-дані після відповіді біржі.
+// filled_qty/avg_price лишаються агрегатом на ордері; детальні fills — у trades.
 func (r *OrderRepository) UpdateStatus(id int64, exchangeOrderID, status string, filledQty, avgPrice float64) error {
 	_, err := r.db.Exec(`
 		UPDATE orders
@@ -107,7 +141,7 @@ func (r *OrderRepository) ListByCredentialIDs(userID int64, credIDs []int64) ([]
 		return nil, nil
 	}
 	query, args, err := sqlx.In(
-		`SELECT * FROM orders WHERE user_id = ? AND credential_id IN (?) ORDER BY created_at DESC LIMIT 100`,
+		orderSelect+` WHERE c.user_id = ? AND o.credential_id IN (?) ORDER BY o.created_at DESC LIMIT 100`,
 		userID, credIDs)
 	if err != nil {
 		return nil, err

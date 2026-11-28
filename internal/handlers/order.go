@@ -139,8 +139,13 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 		leverage = ""
 	}
 
+	// client_order_id генерується ДО запису в БД і ДО виклику біржі: при ретраї
+	// після мережевого таймауту біржа отримає той самий ID і не створить дубль.
+	clientOrderID := services.NewClientOrderID()
+
 	credID := req.CredentialID
 	dbOrder := &models.Order{
+		ClientOrderID: &clientOrderID,
 		UserID:       userID,
 		CredentialID: &credID,
 		Exchange:     exchangeName,
@@ -148,7 +153,7 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 		Side:         req.Side,
 		Type:         req.Type,
 		Category:     req.Category,
-		Leverage:     leverage,
+		Leverage:     models.NewNullLeverage(leverage),
 		Quantity:     quantity,
 		Price:        req.Price,
 		Status:       "new",
@@ -164,6 +169,7 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 		Category: exchange.OrderCategory(req.Category),
 		Quantity: quantity,
 		Price:    req.Price,
+		ClientOrderID: clientOrderID,
 	})
 	if err != nil {
 		h.logger.Error("order: place failed",
@@ -209,13 +215,8 @@ func (h *OrderHandler) CancelOrder(c *fiber.Ctx) error {
 		})
 	}
 
-	// Отримуємо credentials: спочатку по credential_id, потім fallback по exchange
-	var creds exchange.Credentials
-	if dbOrder.CredentialID != nil {
-		creds, _, err = services.GetUserCredsByID(h.portfolio, h.enc, userID, *dbOrder.CredentialID)
-	} else {
-		creds, err = services.GetUserCreds(h.portfolio, h.enc, userID, dbOrder.Exchange)
-	}
+	// Схема v4: ордер завжди належить конкретному акаунту (credential_id)
+	creds, err := services.GetAccountCreds(h.portfolio, h.enc, userID, dbOrder.CredentialID)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "credentials not found"})
 	}
@@ -254,12 +255,7 @@ func (h *OrderHandler) GetOrder(c *fiber.Ctx) error {
 		return c.JSON(dbOrder)
 	}
 
-	var creds exchange.Credentials
-	if dbOrder.CredentialID != nil {
-		creds, _, err = services.GetUserCredsByID(h.portfolio, h.enc, userID, *dbOrder.CredentialID)
-	} else {
-		creds, err = services.GetUserCreds(h.portfolio, h.enc, userID, dbOrder.Exchange)
-	}
+	creds, err := services.GetAccountCreds(h.portfolio, h.enc, userID, dbOrder.CredentialID)
 	if err != nil {
 		return c.JSON(dbOrder)
 	}

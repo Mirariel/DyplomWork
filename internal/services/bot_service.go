@@ -54,7 +54,7 @@ func (s *BotService) Start(botID, userID int64, currentPrice float64) error {
 		return fmt.Errorf("grids must be at least 2")
 	}
 
-	creds, err := GetUserCreds(s.portfolio, s.enc,userID, bot.Exchange)
+	creds, err := GetAccountCreds(s.portfolio, s.enc, userID, bot.CredentialID)
 	if err != nil {
 		return fmt.Errorf("no credentials for %s: %w", bot.Exchange, err)
 	}
@@ -139,7 +139,7 @@ func (s *BotService) Stop(botID, userID int64) error {
 		return fmt.Errorf("bot is not running")
 	}
 
-	creds, err := GetUserCreds(s.portfolio, s.enc,userID, bot.Exchange)
+	creds, err := GetAccountCreds(s.portfolio, s.enc, userID, bot.CredentialID)
 	if err != nil {
 		// Навіть без credentials — зупиняємо бота в БД
 		s.logger.Warn("bot: stop without credentials", "bot_id", botID, "error", err)
@@ -200,7 +200,7 @@ func (s *BotService) CheckBots(ctx context.Context) {
 }
 
 func (s *BotService) checkBot(bot models.Bot) {
-	creds, err := GetUserCreds(s.portfolio, s.enc,bot.UserID, bot.Exchange)
+	creds, err := GetAccountCreds(s.portfolio, s.enc, bot.UserID, bot.CredentialID)
 	if err != nil {
 		return
 	}

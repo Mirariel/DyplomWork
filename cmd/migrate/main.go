@@ -11,6 +11,8 @@ import (
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/joho/godotenv"
 	"github.com/okochadmytro/tradetracker/internal/config"
+	"github.com/okochadmytro/tradetracker/internal/database"
+	"github.com/okochadmytro/tradetracker/internal/datamigrate"
 )
 
 func main() {
@@ -48,7 +50,7 @@ func main() {
 		if *steps > 0 {
 			err = m.Steps(*steps)
 		} else {
-			err = m.Up()
+			err = upWithBackfill(m, cfg)
 		}
 		if err == migrate.ErrNoChange {
 			log.Println("No new migrations to apply.")
@@ -93,3 +95,41 @@ func (l *migLogger) Printf(format string, v ...interface{}) {
 	log.Printf("[migrate] "+format, v...)
 }
 func (l *migLogger) Verbose() bool { return true }
+
+// backfillVersion — остання міграція кроку (b) схеми v4. Між нею і
+// наступною (000020, constraints) виконується Go-backfill credential_id
+// (internal/datamigrate): constraints не повинні блокувати backfill.
+const backfillVersion = 19
+
+// upWithBackfill: migrate → 000019, datamigrate.Run, migrate → latest.
+func upWithBackfill(m *migrate.Migrate, cfg *config.Config) error {
+	v, dirty, err := m.Version()
+	if err != nil && err != migrate.ErrNilVersion {
+		return err
+	}
+	if dirty {
+		return fmt.Errorf("database is dirty at version %d — fix manually, then `-cmd force %d`", v, v)
+	}
+	if err == migrate.ErrNilVersion || v <= backfillVersion {
+		if err == migrate.ErrNilVersion || v < backfillVersion {
+			if err := m.Migrate(backfillVersion); err != nil && err != migrate.ErrNoChange {
+				return err
+			}
+		}
+		db, err := database.Connect(cfg)
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		log.Println("[migrate-data] backfill credential_id / market_id …")
+		st, err := datamigrate.Run(db)
+		if err != nil {
+			return fmt.Errorf("data backfill: %w", err)
+		}
+		st.Print(os.Stdout)
+		if rows, err := datamigrate.Review(db); err == nil {
+			datamigrate.PrintReview(os.Stdout, rows)
+		}
+	}
+	return m.Up()
+}

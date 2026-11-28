@@ -84,7 +84,9 @@ func (h *AIHandler) buildContext(userID int64) tradeContext {
 		       COALESCE(SUM(realized_pnl), 0),
 		       COALESCE(MAX(realized_pnl), 0),
 		       COALESCE(MIN(realized_pnl), 0)
-		FROM position_history WHERE user_id = ?`, userID).
+		FROM positions p
+		JOIN api_credentials c ON c.id = p.credential_id
+		WHERE c.user_id = ? AND p.status = 'closed'`, userID).
 		Scan(&ctx.TotalTrades, &ctx.WinningTrades, &ctx.TotalPnL, &ctx.BestTrade, &ctx.WorstTrade)
 
 	if ctx.TotalTrades > 0 {
@@ -92,9 +94,12 @@ func (h *AIHandler) buildContext(userID int64) tradeContext {
 	}
 
 	rows, _ := h.db.Query(`
-		SELECT symbol, COALESCE(SUM(realized_pnl), 0) AS pnl
-		FROM position_history WHERE user_id = ?
-		GROUP BY symbol ORDER BY pnl DESC LIMIT 5`, userID)
+		SELECT m.symbol, COALESCE(SUM(p.realized_pnl), 0) AS pnl
+		FROM positions p
+		JOIN api_credentials c ON c.id = p.credential_id
+		JOIN markets m         ON m.id = p.market_id
+		WHERE c.user_id = ? AND p.status = 'closed'
+		GROUP BY m.symbol ORDER BY pnl DESC LIMIT 5`, userID)
 	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -107,9 +112,12 @@ func (h *AIHandler) buildContext(userID int64) tradeContext {
 	}
 
 	recent, _ := h.db.Query(`
-		SELECT symbol, side, realized_pnl, closed_at
-		FROM position_history WHERE user_id = ?
-		ORDER BY closed_at DESC LIMIT 5`, userID)
+		SELECT m.symbol, p.side, p.realized_pnl, p.closed_at
+		FROM positions p
+		JOIN api_credentials c ON c.id = p.credential_id
+		JOIN markets m         ON m.id = p.market_id
+		WHERE c.user_id = ? AND p.status = 'closed'
+		ORDER BY p.closed_at DESC LIMIT 5`, userID)
 	if recent != nil {
 		defer recent.Close()
 		for recent.Next() {

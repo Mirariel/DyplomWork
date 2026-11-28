@@ -79,8 +79,9 @@ func (s *AnalyticsService) takeSnapshot(userID int64, at time.Time) error {
 	for exName, spotValue := range spotByExchange {
 		var futuresPnl float64
 		if err := s.db.Get(&futuresPnl, `
-			SELECT COALESCE(SUM(pnl), 0) FROM open_positions
-			WHERE user_id = ? AND exchange = ?`, userID, exName,
+			SELECT COALESCE(SUM(p.unrealized_pnl), 0) FROM positions p
+			JOIN api_credentials c ON c.id = p.credential_id
+			WHERE c.user_id = ? AND c.exchange = ? AND p.status = 'open'`, userID, exName,
 		); err != nil {
 			return err
 		}
@@ -110,10 +111,13 @@ func (s *AnalyticsService) calcSpotValueByExchange(userID int64) (map[string]flo
 	}
 	var assets []assetRow
 	if err := s.db.Select(&assets, `
-		SELECT up.exchange, a.symbol, up.quantity, a.current_price
-		FROM user_portfolios up
-		JOIN assets a ON a.id = up.asset_id
-		WHERE up.user_id = ?`, userID,
+		SELECT c.exchange, a.symbol, (b.free + b.locked) AS quantity,
+		       COALESCE(m.current_price, 0) AS current_price
+		FROM balances b
+		JOIN api_credentials c ON c.id = b.credential_id
+		JOIN assets a          ON a.id = b.asset_id
+		LEFT JOIN markets m    ON m.exchange = c.exchange AND m.base_asset_id = b.asset_id AND m.market_type = 'spot'
+		WHERE c.user_id = ?`, userID,
 	); err != nil {
 		return nil, err
 	}
@@ -176,19 +180,19 @@ func (s *AnalyticsService) GetTradeSummary(userID int64, days int, exchange, fro
 
 	// date range has priority over days
 	if from != "" {
-		filters += " AND closed_at >= ?"
+		filters += " AND p.closed_at >= ?"
 		args = append(args, from+" 00:00:00")
 	}
 	if to != "" {
-		filters += " AND closed_at <= ?"
+		filters += " AND p.closed_at <= ?"
 		args = append(args, to+" 23:59:59")
 	}
 	if from == "" && to == "" && days > 0 {
-		filters += " AND closed_at >= DATE_SUB(NOW(), INTERVAL ? DAY)"
+		filters += " AND p.closed_at >= DATE_SUB(NOW(), INTERVAL ? DAY)"
 		args = append(args, days)
 	}
 	if exchange != "" {
-		filters += " AND exchange = ?"
+		filters += " AND c.exchange = ?"
 		args = append(args, exchange)
 	}
 	err := s.db.Get(&r, `
@@ -204,8 +208,9 @@ func (s *AnalyticsService) GetTradeSummary(userID int64, days int, exchange, fro
 		    COALESCE(SUM(CASE WHEN realized_pnl > 0 THEN realized_pnl ELSE 0 END), 0) AS gross_profit,
 		    COALESCE(SUM(CASE WHEN realized_pnl < 0 THEN realized_pnl ELSE 0 END), 0) AS gross_loss,
 		    COALESCE(SUM(fee), 0)                                               AS total_fees
-		FROM position_history
-		WHERE user_id = ?`+filters, args...,
+		FROM positions p
+		JOIN api_credentials c ON c.id = p.credential_id
+		WHERE c.user_id = ? AND p.status = 'closed'`+filters, args...,
 	)
 	if err != nil {
 		return TradeSummary{}, err
@@ -250,17 +255,19 @@ func (s *AnalyticsService) GetCoinPerformance(userID int64) ([]CoinPerformance, 
 	rows := make([]CoinPerformance, 0)
 	err := s.db.Select(&rows, `
 		SELECT
-		    symbol,
-		    exchange,
+		    m.symbol,
+		    c.exchange,
 		    COUNT(*)                                            AS total_trades,
 		    SUM(CASE WHEN realized_pnl > 0 THEN 1 ELSE 0 END)  AS winning_trades,
 		    COALESCE(SUM(realized_pnl), 0)                      AS total_pnl,
 		    COALESCE(AVG(realized_pnl), 0)                      AS avg_pnl,
 		    COALESCE(MAX(realized_pnl), 0)                      AS best_trade,
 		    COALESCE(MIN(realized_pnl), 0)                      AS worst_trade
-		FROM position_history
-		WHERE user_id = ?
-		GROUP BY symbol, exchange
+		FROM positions p
+		JOIN api_credentials c ON c.id = p.credential_id
+		JOIN markets m         ON m.id = p.market_id
+		WHERE c.user_id = ? AND p.status = 'closed'
+		GROUP BY m.symbol, c.exchange
 		ORDER BY total_pnl DESC`, userID,
 	)
 	if err != nil {

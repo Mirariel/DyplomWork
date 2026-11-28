@@ -22,6 +22,8 @@ func NewDCAHandler(dcaBots *models.DCABotRepository, dcaService *services.DCASer
 
 // createDCARequest — тіло POST /api/dca
 type createDCARequest struct {
+	// CredentialID — опційно; обов'язкове, якщо на біржі кілька ключів.
+	CredentialID  int64   `json:"credential_id"`
 	Exchange      string  `json:"exchange"       validate:"required,oneof=binance okx bybit"`
 	Symbol        string  `json:"symbol"         validate:"required,min=2,max=10"`
 	Category      string  `json:"category"       validate:"required,oneof=spot futures"`
@@ -45,7 +47,13 @@ func (h *DCAHandler) Create(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{"error": err.Error()})
 	}
 
+	credID, err := h.dcaBots.ResolveCredential(userID, req.Exchange, req.CredentialID)
+	if err != nil {
+		return credentialError(c, err)
+	}
+
 	b := &models.DCABot{
+		CredentialID:  &credID,
 		UserID:        userID,
 		Exchange:      req.Exchange,
 		Symbol:        req.Symbol,

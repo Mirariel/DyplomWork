@@ -84,6 +84,9 @@ func applyMigrations(dsn string) error {
 	}
 	defer mig.Close()
 
+	// Схема v4. Тестова БД порожня, тож Go-backfill (datamigrate) між
+	// 000019 і 000020 тут нічого не робить — його покриває
+	// internal/datamigrate/datamigrate_test.go.
 	if err := mig.Up(); err != nil && err != migrate.ErrNoChange {
 		return fmt.Errorf("migrate up: %w", err)
 	}
@@ -99,15 +102,14 @@ func truncateAll(t *testing.T) {
 		t.Fatalf("disable FK checks: %v", err)
 	}
 	tables := []string{
-		"bot_grids", "bots",
-		"smart_orders", "orders",
-		"dca_bots",
+		"bot_grids", "grid_bot_configs", "dca_bot_configs",
+		"smart_orders", "trades", "orders", "bots",
+		"positions", "balances",
 		"portfolio_snapshots",
-		"external_api_credentials",
-		"transactions",
-		"user_portfolios",
-		"open_positions",
-		"position_history",
+		"credential_group_members", "credential_groups",
+		"api_credentials",
+		"markets",
+		"_migration_manual_review",
 		"users",
 	}
 	for _, tbl := range tables {
@@ -127,4 +129,32 @@ func createTestUser(t *testing.T, suffix string) *models.User {
 		t.Fatalf("createTestUser: %v", err)
 	}
 	return u
+}
+
+// credentialFor повертає id API-ключа користувача на біржі, створюючи його
+// за потреби (один ключ на (user, exchange) — "одноакаунтний" сценарій).
+// Схема v4: вся торгова активність прив'язана до credential_id.
+func credentialFor(t *testing.T, userID int64, exchange string) *int64 {
+	t.Helper()
+	var id int64
+	err := testDB.Get(&id, `SELECT id FROM api_credentials WHERE user_id = ? AND exchange = ? ORDER BY id LIMIT 1`, userID, exchange)
+	if err == nil {
+		return &id
+	}
+	id = createTestCredential(t, userID, exchange, "")
+	return &id
+}
+
+// createTestCredential завжди створює НОВИЙ ключ (для multi-account тестів).
+func createTestCredential(t *testing.T, userID int64, exchange, label string) int64 {
+	t.Helper()
+	repo := models.NewPortfolioRepository(testDB)
+	c := &models.ApiCredential{
+		UserID: userID, Exchange: exchange, Label: label,
+		ApiKeyHint: "test••••", ApiKeyEncrypted: "enc", ApiSecretEncrypted: "enc", IsActive: true,
+	}
+	if err := repo.UpsertCredential(c); err != nil {
+		t.Fatalf("createTestCredential: %v", err)
+	}
+	return c.ID
 }

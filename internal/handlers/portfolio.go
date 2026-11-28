@@ -9,9 +9,9 @@ import (
 )
 
 type PortfolioHandler struct {
-	repo               *models.PortfolioRepository
-	encryption         *services.EncryptionService
-	onCredentialAdded  func(userID int64) // опціональний хук для auto-discovery
+	repo              *models.PortfolioRepository
+	encryption        *services.EncryptionService
+	onCredentialAdded func(userID int64) // опціональний хук для auto-discovery
 }
 
 func NewPortfolioHandler(repo *models.PortfolioRepository, enc *services.EncryptionService) *PortfolioHandler {
@@ -57,11 +57,11 @@ func (h *PortfolioHandler) GetPortfolio(c *fiber.Ctx) error {
 
 // GET /api/portfolio/history?limit=15&offset=0&from=YYYY-MM-DD&to=YYYY-MM-DD&exchanges=okx,binance
 func (h *PortfolioHandler) GetHistory(c *fiber.Ctx) error {
-	userID    := middleware.GetUserID(c)
-	limit     := c.QueryInt("limit", 15)
-	offset    := c.QueryInt("offset", 0)
-	from      := c.Query("from")
-	to        := c.Query("to")
+	userID := middleware.GetUserID(c)
+	limit := c.QueryInt("limit", 15)
+	offset := c.QueryInt("offset", 0)
+	from := c.Query("from")
+	to := c.Query("to")
 	exchanges := c.Query("exchanges") // "okx,binance" or empty = all
 
 	history, err := h.repo.GetHistoryFiltered(userID, limit, offset, from, to, exchanges)
@@ -125,7 +125,7 @@ func (h *PortfolioHandler) AddCredential(c *fiber.Ctx) error {
 		hint = hint[:4] + "••••" + hint[len(hint)-4:]
 	}
 
-	cred := &models.ExternalApiCredential{
+	cred := &models.ApiCredential{
 		UserID:             userID,
 		Exchange:           body.Exchange,
 		Label:              body.Label,

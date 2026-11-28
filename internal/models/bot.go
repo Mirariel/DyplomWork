@@ -6,13 +6,15 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-// Bot — конфігурація та стан grid-бота.
+// Bot — grid-бот: bots (bot_type='grid') + grid_bot_configs.
+// UserID / Exchange / Symbol / Category — з JOIN api_credentials і markets
+// (при Create Exchange/Symbol/Category використовуються для market_id).
+// JSON-формат відповіді збережено ("grids" = grid_bot_configs.grids_count).
 type Bot struct {
 	ID           int64     `db:"id"            json:"id"`
-	UserID       int64     `db:"user_id"       json:"-"`
-	Exchange     string    `db:"exchange"      json:"exchange"`
-	Symbol       string    `db:"symbol"        json:"symbol"`
-	Category     string    `db:"category"      json:"category"`
+	CredentialID *int64    `db:"credential_id" json:"credential_id,omitempty"`
+	MarketID     int64     `db:"market_id"     json:"market_id"`
+	BotType      string    `db:"bot_type"      json:"bot_type"`
 	PriceLow     float64   `db:"price_low"     json:"price_low"`
 	PriceHigh    float64   `db:"price_high"    json:"price_high"`
 	Grids        int       `db:"grids"         json:"grids"`
@@ -22,6 +24,12 @@ type Bot struct {
 	ErrorMessage *string   `db:"error_message" json:"error_message,omitempty"`
 	CreatedAt    time.Time `db:"created_at"    json:"created_at"`
 	UpdatedAt    time.Time `db:"updated_at"    json:"updated_at"`
+
+	// JOIN api_credentials / markets
+	UserID   int64  `db:"user_id"  json:"-"`
+	Exchange string `db:"exchange" json:"exchange"`
+	Symbol   string `db:"symbol"   json:"symbol"`
+	Category string `db:"category" json:"category"`
 }
 
 // BotGrid — один рівень цінової сітки бота.
@@ -38,7 +46,19 @@ type BotGrid struct {
 	UpdatedAt       time.Time  `db:"updated_at"        json:"updated_at"`
 }
 
-// BotRepository — DB-операції для ботів.
+const gridBotSelect = `
+	SELECT b.id, b.credential_id, b.market_id, b.bot_type,
+	       g.price_low, g.price_high, g.grids_count AS grids, g.qty_per_grid,
+	       b.status, b.total_profit, b.error_message, b.created_at, b.updated_at,
+	       c.user_id, c.exchange, m.symbol, m.market_type AS category
+	FROM bots b
+	JOIN grid_bot_configs g ON g.bot_id = b.id
+	JOIN api_credentials c  ON c.id = b.credential_id
+	JOIN markets m          ON m.id = b.market_id`
+
+const botGridColumns = `id, bot_id, level, price, side, exchange_order_id, status, filled_at, created_at, updated_at`
+
+// BotRepository — DB-операції для grid-ботів.
 type BotRepository struct {
 	db *sqlx.DB
 }
@@ -47,28 +67,52 @@ func NewBotRepository(db *sqlx.DB) *BotRepository {
 	return &BotRepository{db: db}
 }
 
-// Create зберігає нового бота.
+// Create зберігає нового бота (bots + grid_bot_configs в одній транзакції).
+// Потрібен b.CredentialID; market_id шукається/створюється за Exchange/Symbol/Category.
 func (r *BotRepository) Create(b *Bot) error {
-	res, err := r.db.Exec(`
-		INSERT INTO bots (user_id, exchange, symbol, category, price_low, price_high, grids, qty_per_grid)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		b.UserID, b.Exchange, b.Symbol, b.Category,
-		b.PriceLow, b.PriceHigh, b.Grids, b.QtyPerGrid,
+	tx, err := r.db.Beginx()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	if b.MarketID == 0 {
+		mID, err := GetOrCreateMarket(tx, b.Exchange, b.Symbol, b.Category)
+		if err != nil {
+			return err
+		}
+		b.MarketID = mID
+	}
+	res, err := tx.Exec(`
+		INSERT INTO bots (credential_id, market_id, bot_type) VALUES (?, ?, 'grid')`,
+		b.CredentialID, b.MarketID,
 	)
 	if err != nil {
 		return err
 	}
 	id, err := res.LastInsertId()
-	if err == nil && id > 0 {
-		b.ID = id
+	if err != nil {
+		return err
 	}
+	if _, err := tx.Exec(`
+		INSERT INTO grid_bot_configs (bot_id, price_low, price_high, grids_count, qty_per_grid)
+		VALUES (?, ?, ?, ?, ?)`,
+		id, b.PriceLow, b.PriceHigh, b.Grids, b.QtyPerGrid,
+	); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	b.ID = id
+	b.BotType = "grid"
 	return nil
 }
 
 // GetByID повертає бота що належить user.
 func (r *BotRepository) GetByID(id, userID int64) (*Bot, error) {
 	var b Bot
-	err := r.db.Get(&b, "SELECT * FROM bots WHERE id = ? AND user_id = ?", id, userID)
+	err := r.db.Get(&b, gridBotSelect+" WHERE b.id = ? AND c.user_id = ?", id, userID)
 	return &b, err
 }
 
@@ -76,14 +120,14 @@ func (r *BotRepository) GetByID(id, userID int64) (*Bot, error) {
 func (r *BotRepository) ListByUser(userID int64) ([]Bot, error) {
 	bots := make([]Bot, 0)
 	err := r.db.Select(&bots,
-		"SELECT * FROM bots WHERE user_id = ? ORDER BY created_at DESC", userID)
+		gridBotSelect+" WHERE c.user_id = ? ORDER BY b.created_at DESC", userID)
 	return bots, err
 }
 
 // ListRunning повертає всі запущені боти (для фонового сервісу).
 func (r *BotRepository) ListRunning() ([]Bot, error) {
 	var bots []Bot
-	err := r.db.Select(&bots, "SELECT * FROM bots WHERE status = 'running'")
+	err := r.db.Select(&bots, gridBotSelect+" WHERE b.status = 'running'")
 	return bots, err
 }
 
@@ -129,7 +173,7 @@ func (r *BotRepository) CreateGrids(grids []BotGrid) error {
 func (r *BotRepository) ListOpenGrids(botID int64) ([]BotGrid, error) {
 	grids := make([]BotGrid, 0)
 	err := r.db.Select(&grids,
-		"SELECT * FROM bot_grids WHERE bot_id = ? AND status = 'open' ORDER BY level",
+		"SELECT "+botGridColumns+" FROM bot_grids WHERE bot_id = ? AND status = 'open' ORDER BY level",
 		botID)
 	return grids, err
 }
@@ -138,7 +182,7 @@ func (r *BotRepository) ListOpenGrids(botID int64) ([]BotGrid, error) {
 func (r *BotRepository) ListAllGrids(botID int64) ([]BotGrid, error) {
 	grids := make([]BotGrid, 0)
 	err := r.db.Select(&grids,
-		"SELECT * FROM bot_grids WHERE bot_id = ? ORDER BY level",
+		"SELECT "+botGridColumns+" FROM bot_grids WHERE bot_id = ? ORDER BY level",
 		botID)
 	return grids, err
 }
@@ -161,4 +205,9 @@ func (r *BotRepository) CancelAllGrids(botID int64) error {
 		botID,
 	)
 	return err
+}
+
+// ResolveCredential — див. ResolveCredentialID.
+func (r *BotRepository) ResolveCredential(userID int64, exchange string, requested int64) (int64, error) {
+	return ResolveCredentialID(r.db, userID, exchange, requested)
 }

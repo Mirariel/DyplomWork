@@ -18,12 +18,12 @@ import (
 // SyncService — паралельна синхронізація портфелю з кількома біржами.
 // Кожна біржа синкується у своїй goroutine.
 type SyncService struct {
-	db            *sqlx.DB
-	encryption    *EncryptionService
-	exchanges     map[string]exchange.Exchange
-	repo          *syncRepository
-	spotTradeRepo *models.SpotTradeRepository
-	logger        *slog.Logger
+	db         *sqlx.DB
+	encryption *EncryptionService
+	exchanges  map[string]exchange.Exchange
+	repo       *syncRepository
+	tradeRepo  *models.TradeRepository
+	logger     *slog.Logger
 
 	// 429 cooldown: exchange → time when cooldown expires
 	cooldownMu sync.RWMutex
@@ -35,13 +35,13 @@ const cooldownDuration = 5 * time.Minute
 
 func NewSyncService(db *sqlx.DB, enc *EncryptionService, logger *slog.Logger) *SyncService {
 	return &SyncService{
-		db:            db,
-		encryption:    enc,
-		exchanges:     exchange.Registry(),
-		repo:          newSyncRepository(db),
-		spotTradeRepo: models.NewSpotTradeRepository(db),
-		logger:        logger,
-		cooldownAt:    make(map[string]time.Time),
+		db:         db,
+		encryption: enc,
+		exchanges:  exchange.Registry(),
+		repo:       newSyncRepository(db),
+		tradeRepo:  models.NewTradeRepository(db),
+		logger:     logger,
+		cooldownAt: make(map[string]time.Time),
 	}
 }
 
@@ -90,9 +90,9 @@ func (s *SyncService) logSyncError(err error, exchangeName, operation string, us
 	}
 }
 
-// credWithKeys — розшифровані облікові дані однієї біржі
+// credWithKeys — розшифровані облікові дані одного біржового акаунту (credential_id)
 type credWithKeys struct {
-	cred  models.ExternalApiCredential
+	cred  models.ApiCredential
 	creds exchange.Credentials
 }
 
@@ -138,7 +138,7 @@ func (s *SyncService) SyncUser(userID int64) error {
 func (s *SyncService) SyncAllUsers() {
 	var userIDs []int64
 	if err := s.db.Select(&userIDs,
-		"SELECT DISTINCT user_id FROM external_api_credentials WHERE is_active = 1",
+		"SELECT DISTINCT user_id FROM api_credentials WHERE is_active = 1",
 	); err != nil {
 		s.logger.Error("sync: get users for background sync", "error", err)
 		return
@@ -179,17 +179,17 @@ func (s *SyncService) SyncPositions(userID int64) error {
 
 			// Спочатку history щоб коментар мав куди перейти
 			if trades, err := ex.GetClosedTrades(c.creds, start3d.UnixMilli(), now.UnixMilli()); err == nil {
-				s.processHistory(userID, trades, c.cred.Exchange)
+				s.processHistory(c, trades)
 			} else {
 				s.logSyncError(err, c.cred.Exchange, "closed_trades", userID)
 			}
 
 			if positions, err := ex.GetOpenPositions(c.creds); err == nil {
-				s.processPositions(userID, positions, c.cred.Exchange)
+				s.processPositions(c, positions)
 				// Stale cleanup тільки після успішного отримання позицій цієї біржі
-				s.repo.transferCommentsToHistory(userID, c.cred.Exchange, syncStart)
-				s.repo.transferMarginToHistory(userID, c.cred.Exchange, syncStart)
-				s.repo.deleteStalePositions(userID, c.cred.Exchange, syncStart)
+				s.repo.transferCommentsToHistory(c.cred.ID, syncStart)
+				s.repo.transferMarginToHistory(c.cred.ID, syncStart)
+				s.repo.deleteStalePositions(c.cred.ID, syncStart)
 			} else {
 				s.logSyncError(err, c.cred.Exchange, "positions", userID)
 			}
@@ -222,8 +222,8 @@ func (s *SyncService) SyncBalances(userID int64) error {
 				return
 			}
 			if balances, err := ex.GetBalances(c.creds); err == nil {
-				s.processBalances(userID, balances, c.cred.Exchange)
-				s.repo.deleteStaleBalances(userID, c.cred.Exchange, syncStart)
+				s.processBalances(c, balances)
+				s.repo.deleteStaleBalances(c.cred.ID, syncStart)
 			} else {
 				s.logSyncError(err, c.cred.Exchange, "balances", userID)
 			}
@@ -258,7 +258,7 @@ func (s *SyncService) SyncRecentHistory(userID int64, days int) error {
 				s.logSyncError(err, c.cred.Exchange, "closed_trades", userID)
 				return
 			}
-			s.processHistory(userID, trades, c.cred.Exchange)
+			s.processHistory(c, trades)
 		}(c)
 	}
 	wg.Wait()
@@ -266,6 +266,9 @@ func (s *SyncService) SyncRecentHistory(userID int64, days int) error {
 }
 
 // --- internal ---
+//
+// Схема v4: усі process*-функції працюють з ОДНИМ акаунтом (credential_id),
+// а не з парою (userID, exchange string). Біржа акаунту — c.cred.Exchange.
 
 func (s *SyncService) syncExchangeFull(userID int64, c credWithKeys, syncStart time.Time) error {
 	ex := s.getExchange(c.cred.Exchange)
@@ -276,11 +279,11 @@ func (s *SyncService) syncExchangeFull(userID int64, c credWithKeys, syncStart t
 	now := time.Now()
 	startMs := now.Add(-90 * 24 * time.Hour).UnixMilli()
 
-	// Всі 4 операції послідовно в межах одного exchange (API rate limits)
+	// Всі 4 операції послідовно в межах одного акаунту (API rate limits)
 	balancesOk := false
 	if balances, err := ex.GetBalances(c.creds); err == nil {
-		s.processBalances(userID, balances, c.cred.Exchange)
-		s.logger.Info("sync: balances ok", "user_id", userID, "exchange", c.cred.Exchange, "count", len(balances))
+		s.processBalances(c, balances)
+		s.logger.Info("sync: balances ok", "user_id", userID, "credential_id", c.cred.ID, "exchange", c.cred.Exchange, "count", len(balances))
 		balancesOk = true
 	} else {
 		s.logSyncError(err, c.cred.Exchange, "balances", userID)
@@ -288,57 +291,61 @@ func (s *SyncService) syncExchangeFull(userID int64, c credWithKeys, syncStart t
 
 	positionsOk := false
 	if positions, err := ex.GetOpenPositions(c.creds); err == nil {
-		s.processPositions(userID, positions, c.cred.Exchange)
-		s.logger.Info("sync: positions ok", "user_id", userID, "exchange", c.cred.Exchange, "count", len(positions))
+		s.processPositions(c, positions)
+		s.logger.Info("sync: positions ok", "user_id", userID, "credential_id", c.cred.ID, "exchange", c.cred.Exchange, "count", len(positions))
 		positionsOk = true
 	} else {
 		s.logSyncError(err, c.cred.Exchange, "positions", userID)
 	}
 
 	if trades, err := ex.GetClosedTrades(c.creds, startMs, now.UnixMilli()); err == nil {
-		s.processHistory(userID, trades, c.cred.Exchange)
-		s.logger.Info("sync: history ok", "user_id", userID, "exchange", c.cred.Exchange, "count", len(trades))
+		s.processHistory(c, trades)
+		s.logger.Info("sync: history ok", "user_id", userID, "credential_id", c.cred.ID, "exchange", c.cred.Exchange, "count", len(trades))
 	} else {
 		s.logSyncError(err, c.cred.Exchange, "closed_trades", userID)
 	}
 
-	// Spot trades (optional — only if exchange implements SpotTrader)
+	// Spot trades (optional — only if exchange implements SpotTrader) → trades
 	if st, ok := ex.(exchange.SpotTrader); ok {
 		if spotTrades, err := st.GetRecentTrades(c.creds, startMs, now.UnixMilli()); err == nil {
-			s.processSpotTrades(userID, spotTrades, c.cred.Exchange)
+			s.processSpotTrades(c, spotTrades)
 		} else {
 			s.logSyncError(err, c.cred.Exchange, "spot_trades", userID)
 		}
 	}
 
-	// Stale cleanup per-exchange: тільки для успішно отриманих даних
+	// Stale cleanup per-акаунт: тільки для успішно отриманих даних
 	if positionsOk {
-		s.repo.transferCommentsToHistory(userID, c.cred.Exchange, syncStart)
-		s.repo.transferMarginToHistory(userID, c.cred.Exchange, syncStart)
-		s.repo.deleteStalePositions(userID, c.cred.Exchange, syncStart)
+		s.repo.transferCommentsToHistory(c.cred.ID, syncStart)
+		s.repo.transferMarginToHistory(c.cred.ID, syncStart)
+		s.repo.deleteStalePositions(c.cred.ID, syncStart)
 	}
 	if balancesOk {
-		s.repo.deleteStaleBalances(userID, c.cred.Exchange, syncStart)
+		s.repo.deleteStaleBalances(c.cred.ID, syncStart)
 	}
 
 	return nil
 }
 
-func (s *SyncService) processBalances(userID int64, balances []exchange.Balance, exchangeName string) {
+func (s *SyncService) processBalances(c credWithKeys, balances []exchange.Balance) {
 	for _, b := range balances {
 		assetID, err := s.repo.getOrCreateAsset(b.Symbol)
 		if err != nil {
-			s.logger.Error("sync: getOrCreateAsset", "user_id", userID, "exchange", exchangeName, "symbol", b.Symbol, "error", err)
+			s.logger.Error("sync: getOrCreateAsset", "credential_id", c.cred.ID, "exchange", c.cred.Exchange, "symbol", b.Symbol, "error", err)
 			continue
 		}
-		if err := s.repo.upsertBalance(userID, assetID, exchangeName, b.Quantity); err != nil {
-			s.logger.Error("sync: upsertBalance", "user_id", userID, "exchange", exchangeName, "symbol", b.Symbol, "error", err)
+		// spot-ринок активу на біржі акаунту — з нього береться ціна для оцінки балансу
+		if _, err := s.repo.getOrCreateMarket(c.cred.Exchange, b.Symbol, "spot"); err != nil {
+			s.logger.Error("sync: getOrCreateMarket", "credential_id", c.cred.ID, "exchange", c.cred.Exchange, "symbol", b.Symbol, "error", err)
+		}
+		if err := s.repo.upsertBalance(c.cred.ID, assetID, b.Quantity); err != nil {
+			s.logger.Error("sync: upsertBalance", "credential_id", c.cred.ID, "exchange", c.cred.Exchange, "symbol", b.Symbol, "error", err)
 		}
 	}
 }
 
-func (s *SyncService) processPositions(userID int64, positions []exchange.Position, exchangeName string) {
-	s.logger.Info("sync: processing positions", "count", len(positions), "exchange", exchangeName)
+func (s *SyncService) processPositions(c credWithKeys, positions []exchange.Position) {
+	s.logger.Info("sync: processing positions", "count", len(positions), "credential_id", c.cred.ID, "exchange", c.cred.Exchange)
 	for _, p := range positions {
 		// Нормалізуємо side до допустимих значень ENUM
 		side := strings.ToUpper(p.Side)
@@ -346,41 +353,34 @@ func (s *SyncService) processPositions(userID int64, positions []exchange.Positi
 			side = "LONG"
 		}
 
-		assetID, err := s.repo.getOrCreateAsset(p.Symbol)
+		marketID, err := s.repo.getOrCreateMarket(c.cred.Exchange, p.Symbol, "futures")
 		if err != nil {
-			s.logger.Error("sync: getOrCreateAsset", "user_id", userID, "exchange", exchangeName, "symbol", p.Symbol, "error", err)
+			s.logger.Error("sync: getOrCreateMarket", "credential_id", c.cred.ID, "exchange", c.cred.Exchange, "symbol", p.Symbol, "error", err)
 			continue
-		}
-
-		marginMode := p.MarginType
-		if marginMode == "" {
-			marginMode = "cross"
 		}
 
 		margin := exchange.InitialMargin(p.NotionalEntryUsd, p.Leverage)
 
 		row := positionRow{
-			UserID:     userID,
-			AssetID:    assetID,
-			Symbol:     p.Symbol,
-			Exchange:   exchangeName,
-			Side:       side,
-			MarginMode: marginMode,
-			EntryPrice: p.EntryPrice,
-			MarkPrice:  p.MarkPrice,
-			Quantity:   p.Quantity,
-			PnL:        p.PnL,
-			Leverage:   fmt.Sprintf("%dx", p.Leverage),
-			Margin:     margin,
-			TradeSize:  p.NotionalEntryUsd,
+			CredentialID:  c.cred.ID,
+			MarketID:      marketID,
+			Side:          side,
+			MarginMode:    models.NormalizeMarginMode(p.MarginType),
+			EntryPrice:    p.EntryPrice,
+			MarkPrice:     p.MarkPrice,
+			Quantity:      p.Quantity,
+			UnrealizedPnl: p.PnL,
+			Leverage:      models.Leverage(p.Leverage),
+			Margin:        margin,
+			NotionalUsd:   p.NotionalEntryUsd,
 		}
 		if err := s.repo.upsertPosition(row); err != nil {
-			s.logger.Error("sync: upsertPosition", "user_id", userID, "exchange", exchangeName, "symbol", p.Symbol, "error", err)
+			s.logger.Error("sync: upsertPosition", "credential_id", c.cred.ID, "exchange", c.cred.Exchange, "symbol", p.Symbol, "error", err)
 		}
 	}
 }
 
-func (s *SyncService) processHistory(userID int64, trades []exchange.ClosedTrade, exchangeName string) {
+func (s *SyncService) processHistory(c credWithKeys, trades []exchange.ClosedTrade) {
 	inserted := 0
 	for _, t := range trades {
 		closedAt := time.UnixMilli(t.ClosedAt).UTC().Format("2006-01-02 15:04:05")
@@ -391,21 +391,17 @@ func (s *SyncService) processHistory(userID int64, trades []exchange.ClosedTrade
 			openedAt = &s
 		}
 
-		// lev=0 means OKX returned empty/zero — store "0x" so UI can show "—"
-		// lev>0 means real leverage — store as "Nx"
-		levStr := "0x"
-		if t.Leverage > 0 {
-			levStr = fmt.Sprintf("%dx", t.Leverage)
+		marketID, err := s.repo.getOrCreateMarket(c.cred.Exchange, t.Symbol, "futures")
+		if err != nil {
+			s.logger.Error("sync: getOrCreateMarket", "credential_id", c.cred.ID, "exchange", c.cred.Exchange, "symbol", t.Symbol, "error", err)
+			continue
 		}
 
+		// lev=0 — OKX повернув порожньо/0: зберігаємо 0, UI покаже "—"
+		// (у JSON це "0x", як і раніше)
 		maxSize := t.NotionalUsd
 		if maxSize == 0 {
 			maxSize = t.Quantity * t.EntryPrice
-		}
-
-		marginMode := t.MarginMode
-		if marginMode == "" {
-			marginMode = "cross"
 		}
 
 		notionalEntry := t.NotionalEntryUsd
@@ -415,54 +411,60 @@ func (s *SyncService) processHistory(userID int64, trades []exchange.ClosedTrade
 		margin := exchange.InitialMargin(notionalEntry, t.Leverage)
 
 		row := historyRow{
-			UserID:      userID,
-			Symbol:      t.Symbol,
-			Side:        t.Side,
-			Leverage:    levStr,
-			MarginMode:  marginMode,
-			EntryPrice:  t.EntryPrice,
-			ExitPrice:   t.ClosePrice,
-			Quantity:    t.Quantity,
-			RealizedPnl: t.PnL,
-			Fee:         t.Fee,
-			MaxSize:     maxSize,
-			Margin:      margin,
-			OpenedAt:    openedAt,
-			ClosedAt:    closedAt,
-			Exchange:    exchangeName,
+			CredentialID: c.cred.ID,
+			MarketID:     marketID,
+			Symbol:       t.Symbol,
+			Side:         t.Side,
+			Leverage:     models.Leverage(t.Leverage),
+			MarginMode:   models.NormalizeMarginMode(t.MarginMode),
+			EntryPrice:   t.EntryPrice,
+			ExitPrice:    t.ClosePrice,
+			Quantity:     t.Quantity,
+			RealizedPnl:  t.PnL,
+			Fee:          t.Fee,
+			MaxSize:      maxSize,
+			Margin:       margin,
+			OpenedAt:     openedAt,
+			ClosedAt:     closedAt,
 		}
 		if err := s.repo.insertHistory(row); err == nil {
 			inserted++
 		}
 	}
-	s.logger.Info("sync: history inserted", "exchange", exchangeName, "inserted", inserted, "total", len(trades))
+	s.logger.Info("sync: history inserted", "credential_id", c.cred.ID, "exchange", c.cred.Exchange, "inserted", inserted, "total", len(trades))
 }
 
-func (s *SyncService) processSpotTrades(userID int64, trades []exchange.SpotTrade, exchangeName string) {
+// processSpotTrades — імпорт спот-угод біржі в єдину таблицю trades
+// (order_id = NULL). Окремої таблиці/шляху spot_trades більше немає.
+func (s *SyncService) processSpotTrades(c credWithKeys, trades []exchange.SpotTrade) {
 	inserted := 0
 	for _, t := range trades {
-		row := &models.SpotTrade{
-			UserID:   userID,
-			Exchange: exchangeName,
-			Symbol:   t.Symbol,
-			Side:     t.Side,
-			Quantity: t.Quantity,
-			Price:    t.Price,
-			Fee:      t.Fee,
-			FeeAsset: t.FeeAsset,
-			TradedAt: t.TradedAt,
+		marketID, err := s.repo.getOrCreateMarket(c.cred.Exchange, t.Symbol, "spot")
+		if err != nil {
+			s.logger.Error("sync: getOrCreateMarket", "credential_id", c.cred.ID, "symbol", t.Symbol, "error", err)
+			continue
 		}
-		if err := s.spotTradeRepo.Upsert(row); err == nil {
+		ok, err := s.tradeRepo.InsertImported(&models.Trade{
+			CredentialID:   c.cred.ID,
+			MarketID:       marketID,
+			Side:           t.Side,
+			ExecutionPrice: t.Price,
+			ExecutedQty:    t.Quantity,
+			Fee:            t.Fee,
+			FeeAsset:       t.FeeAsset,
+			ExecutedAt:     time.UnixMilli(t.TradedAt).UTC(),
+		})
+		if err == nil && ok {
 			inserted++
 		}
 	}
-	s.logger.Info("sync: spot trades upserted", "exchange", exchangeName, "inserted", inserted, "total", len(trades))
+	s.logger.Info("sync: spot trades upserted", "credential_id", c.cred.ID, "exchange", c.cred.Exchange, "inserted", inserted, "total", len(trades))
 }
 
 func (s *SyncService) getCredentials(userID int64) ([]credWithKeys, error) {
-	var raw []models.ExternalApiCredential
+	var raw []models.ApiCredential
 	err := s.db.Select(&raw,
-		"SELECT * FROM external_api_credentials WHERE user_id = ? AND is_active = 1",
+		"SELECT "+models.CredentialColumns+" FROM api_credentials WHERE user_id = ? AND is_active = 1",
 		userID)
 	if err != nil {
 		return nil, err
@@ -472,12 +474,12 @@ func (s *SyncService) getCredentials(userID int64) ([]credWithKeys, error) {
 	for _, c := range raw {
 		apiKey, err := s.encryption.Decrypt(c.ApiKeyEncrypted)
 		if err != nil {
-			s.logger.Error("sync: decrypt apiKey", "exchange", c.Exchange, "error", err)
+			s.logger.Error("sync: decrypt apiKey", "credential_id", c.ID, "exchange", c.Exchange, "error", err)
 			continue
 		}
 		apiSecret, err := s.encryption.Decrypt(c.ApiSecretEncrypted)
 		if err != nil {
-			s.logger.Error("sync: decrypt apiSecret", "exchange", c.Exchange, "error", err)
+			s.logger.Error("sync: decrypt apiSecret", "credential_id", c.ID, "exchange", c.Exchange, "error", err)
 			continue
 		}
 		passphrase := ""
