@@ -53,16 +53,8 @@ func (s *SmartOrderService) CheckAndTrigger(ctx context.Context) {
 		return
 	}
 
-	// Отримуємо всі ціни одним батчем
-	symbols := make([]string, 0, len(active))
-	seen := map[string]bool{}
-	for _, o := range active {
-		if !seen[o.Symbol] {
-			symbols = append(symbols, o.Symbol)
-			seen[o.Symbol] = true
-		}
-	}
-	prices := s.price.GetLivePrices(symbols)
+	// Усі ціни одним батчем (з кешу); тригер — за ціною біржі ордера
+	allPrices := s.price.LivePricesAll()
 
 	for _, o := range active {
 		select {
@@ -71,8 +63,8 @@ func (s *SmartOrderService) CheckAndTrigger(ctx context.Context) {
 		default:
 		}
 
-		currentPrice, ok := prices[o.Symbol]
-		if !ok || currentPrice <= 0 {
+		currentPrice := marketPrice(o.Exchange, o.Symbol, allPrices)
+		if currentPrice <= 0 {
 			continue
 		}
 
