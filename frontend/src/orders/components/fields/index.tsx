@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { forwardRef, type ReactNode, type InputHTMLAttributes, type SelectHTMLAttributes } from 'react'
 import type { FieldError } from 'react-hook-form'
 
 // ─── FieldWrap ────────────────────────────────────────────────────────────────
@@ -27,27 +27,36 @@ export function FieldWrap({ label, error, tooltip, children }: FieldWrapProps) {
 
 // ─── Input ────────────────────────────────────────────────────────────────────
 
-export function Field({ className = '', ...props }: React.InputHTMLAttributes<HTMLInputElement>) {
-  return (
-    <input
-      {...props}
-      className={`w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
-    />
-  )
-}
+// forwardRef обов'язковий: поля реєструються через {...register('x')}, і
+// react-hook-form читає значення саме через ref на <input>. Без нього React
+// відкидає ref, форма бачить undefined і показує "Required" під заповненим полем.
+export const Field = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(
+  function Field({ className = '', ...props }, ref) {
+    return (
+      <input
+        ref={ref}
+        {...props}
+        className={`w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
+      />
+    )
+  },
+)
 
 // ─── Select ───────────────────────────────────────────────────────────────────
 
-export function SelectField({ className = '', children, ...props }: React.SelectHTMLAttributes<HTMLSelectElement>) {
-  return (
-    <select
-      {...props}
-      className={`w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500 ${className}`}
-    >
-      {children}
-    </select>
-  )
-}
+export const SelectField = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(
+  function SelectField({ className = '', children, ...props }, ref) {
+    return (
+      <select
+        ref={ref}
+        {...props}
+        className={`w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500 ${className}`}
+      >
+        {children}
+      </select>
+    )
+  },
+)
 
 // ─── Toggle ───────────────────────────────────────────────────────────────────
 

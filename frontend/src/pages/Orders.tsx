@@ -86,11 +86,11 @@ function mergeRows(orders: Order[], smartOrders: SmartOrder[]): UnifiedRow[] {
     })
   }
   for (const o of smartOrders) {
-    const isTrailing = o.order_type === 'trailing_stop'
+    const isTrailing = o.type === 'trailing_stop'
     rows.push({
       kind: 'smart', id: o.id, credentialId: o.credential_id, exchange: o.exchange,
       symbol: o.symbol, side: o.side, category: o.category, leverage: o.leverage,
-      type: o.order_type.replace(/_/g, ' '), quantity: o.quantity,
+      type: (o.type ?? '').replace(/_/g, ' '), quantity: o.quantity,
       price: isTrailing ? o.callback_rate : o.trigger_price,
       priceLabel: isTrailing ? `${o.callback_rate}%` : o.trigger_price > 0 ? fmt$(o.trigger_price) : '—',
       status: o.status, createdAt: o.created_at, cancellable: o.status === 'active',

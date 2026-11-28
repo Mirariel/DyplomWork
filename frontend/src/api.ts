@@ -159,7 +159,7 @@ export interface SmartOrder {
   category: string
   leverage: string
   quantity: number
-  order_type: string
+  type: string // stop_loss | take_profit | trailing_stop (поле бекенду — "type")
   trigger_price: number
   callback_rate: number
   status: string
@@ -174,7 +174,7 @@ export interface CreateSmartOrderPayload {
   category: string
   leverage?: string
   quantity: number
-  order_type: string
+  type: string // stop_loss | take_profit | trailing_stop (поле бекенду — "type")
   trigger_price?: number
   callback_rate?: number
 }
