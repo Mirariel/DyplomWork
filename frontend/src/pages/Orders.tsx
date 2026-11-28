@@ -188,7 +188,7 @@ function OrdersList() {
                   </td>
                   <td className="px-4 py-3 text-slate-400 text-xs capitalize">{r.category}</td>
                   <td className="px-4 py-3 text-slate-400 text-xs">{r.leverage || '—'}</td>
-                  <td className="px-4 py-3 text-slate-300 capitalize text-xs">
+                  <td className="px-4 py-3 text-slate-300 capitalize text-xs whitespace-nowrap">
                     {r.type}
                     {r.botId && <span className="ml-1.5 normal-case text-[10px] px-1.5 py-0.5 rounded bg-indigo-900/50 text-indigo-300">bot #{r.botId}</span>}
                   </td>
