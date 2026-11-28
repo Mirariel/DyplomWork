@@ -43,15 +43,17 @@ JWT токен передається двома способами:
 ### POST /api/auth/login
 **Тіло:**
 ```json
-{ "email": "alice@example.com", "password": "secret123" }
+{ "login": "alice@example.com", "password": "secret123" }
 ```
+
+`login` — email або username.
 
 **Відповідь 200:**
 ```json
 { "token": "eyJ...", "user": { "id": 1, "username": "alice" } }
 ```
 
-**Помилки:** 401 (невірний пароль), 404 (не знайдено)
+**Помилки:** 401 `invalid credentials` (невірний логін або пароль), 422 (порожні поля)
 
 ---
 
