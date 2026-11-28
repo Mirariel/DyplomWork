@@ -34,12 +34,52 @@ type Trader interface {
 }
 ```
 
+### HistoryLookback (опціональний — OKX)
+```go
+type HistoryLookback interface {
+    HistoryLookback() time.Duration  // OKX: 2 роки
+}
+// exchange.HistoryStartMs(ex, now) — початок вікна закритих угод для повного синку;
+// без інтерфейсу — DefaultHistoryLookback = 90 днів.
+```
+Реалізують лише адаптери, що коректно пагінують довгі діапазони.
+
+### ClosedOrdersImporter (опціональний — OKX)
+```go
+type ClosedOrdersImporter interface {
+    GetClosedTradesFromOrders(creds Credentials, startMs, endMs int64) ([]ClosedTrade, error)
+}
+```
+Відновлює закриті угоди з архіву ордерів, коли основний ендпоінт історії їх уже не віддає.
+Синк викликає його один раз для кожного ключа й лише для періоду, старшого за найстарішу
+збережену угоду.
+
+### PlaceOrderRequest
+```go
+type PlaceOrderRequest struct {
+    Symbol        string        // базовий тікер: "BTC" (адаптер будує символ біржі сам)
+    Side          OrderSide     // buy | sell
+    Type          OrderType     // market | limit
+    Category      OrderCategory // spot | futures
+    Quantity      float64
+    Price         float64       // лише limit
+    Leverage      int           // futures; 0 = не змінювати
+    QuoteAmount   float64       // spot market buy на суму в USDT (Quantity ігнорується)
+    ClientOrderID string        // ідемпотентний id, до 32 символів [a-z0-9]
+}
+```
+
+| Поле | Binance | OKX | Bybit |
+|---|---|---|---|
+| `ClientOrderID` | `newClientOrderId` | `clOrdId` | `orderLinkId` |
+| `QuoteAmount` | `quoteOrderQty` | `tgtCcy=quote_ccy` | `marketUnit=quoteCoin` |
+
 ### Credentials
 ```go
 type Credentials struct {
     APIKey     string
     APISecret  string
-    Passphrase string  // тільки OKX і KuCoin
+    Passphrase string  // OKX і KuCoin
 }
 ```
 
@@ -75,10 +115,13 @@ type Position struct {
     PnL             float64
     Leverage        int
     MarginType      string  // "cross" | "isolated"
+    Margin          float64 // фактична маржа з біржі (може включати долиту)
+    InitialMargin   float64 // imr з біржі
     NotionalEntryUsd float64 // trade_size = qty × ctVal × entryPrice
-    LiqPrice        float64
 }
 ```
+`ClosedTrade` має також `NotionalEntryUsd`, а `SpotTrade` — `ExchangeOrderID` і `ExchangeTradeID`
+(прив'язка fill до рядка `orders` і `trades.exchange_trade_id`).
 
 ### InitialMargin helper
 ```go
@@ -148,7 +191,7 @@ params.Set("signature", hmacSHA256(secret, params.Encode()))
 
 ## OKX
 
-**Файли:** `okx.go`, `okx_trade.go`
+**Файли:** `okx.go`, `okx_trade.go`, `okx_orders_history.go`
 
 **Auth схема:**
 ```
@@ -174,7 +217,8 @@ OK-ACCESS-PASSPHRASE: <rawPassphrase>
 | Earn (Staking) | `GET /api/v5/finance/fixed-income/staking-data` |
 | Earn (ETH2) | `GET /api/v5/finance/ethstaking/balance` |
 | Відкриті позиції | `GET /api/v5/account/positions` |
-| **Закриті угоди** | `GET /api/v5/account/positions-history?limit=100` |
+| **Закриті угоди** | `GET /api/v5/account/positions-history?limit=100&after=<uTime>` (пагінація) |
+| **Архів ордерів** | `GET /api/v5/trade/orders-history-archive` (старіші закриті угоди) |
 | Leverage info | `GET /api/v5/account/leverage-info?instId={}&mgnMode={}` |
 | **Contract info** | `GET /api/v5/public/instruments?instType=SWAP&instId={}` |
 | Spot trades | `GET /api/v5/trade/fills?instType=SPOT` |
@@ -183,6 +227,22 @@ OK-ACCESS-PASSPHRASE: <rawPassphrase>
 | CancelOrder | `POST /api/v5/trade/cancel-order` |
 
 **Особливості — КРИТИЧНО для positions-history:**
+
+### Пагінація і глибина історії (P-049)
+- Одна сторінка — максимум 100 записів. Наступна запитується курсором `after` = найменший `uTime`
+  попередньої сторінки + 1, щоб не загубити записи з однаковим `uTime`. Повтори відкидаються за
+  `posId + uTime`, між сторінками робиться пауза під rate limit. Запобіжник — 50 сторінок
+  (5000 позицій). Якщо падає не перша сторінка, повертається вже отримане, а наступний синк
+  дотягне решту.
+- `HistoryLookback` = 2 роки. Документація обіцяє 3 місяці, але на реальному акаунті
+  `positions-history` віддав 7+ місяців. Пагінація зупиняється, коли записи закінчуються.
+  Старіші угоди (до ~1 року) відновлюються з `orders-history-archive` за закривальними
+  ордерами. Ціна входу виводиться з PnL.
+- Даних старших ~1 року OKX через API не віддає.
+
+### Делістинговані інструменти
+Символи на кшталт `GRAM-USDT-SWAP-OFF20260616-2`: `normalizeSymbol` відкидає суфікс
+`-OFFyyyymmdd-n`, тож угоди потрапляють на базовий ринок (P-047, міграція 000021).
 
 ### ctVal (contract value)
 `closeTotalPos` — це кількість **контрактів**, не монет. Кожен інструмент має `ctVal`:
@@ -273,7 +333,8 @@ Content-Type: application/json  (тільки для POST)
 | GetOrderStatus | `GET /v5/order/realtime` |
 
 **Особливості:**
-- Пагінація по закритих угодах через `cursor` (до 7 днів назад)
+- Закриті угоди: діапазон ріжеться на вікна по 7 днів (ліміт API), у кожному — пагінація через `cursor`
+- `margin_mode` closed-pnl не повертає, тож зберігається `cross`
 - `category`: `"spot"` або `"linear"` (USDT perpetual futures)
 - `side`: `"Buy"` або `"Sell"` (капіталізація!)
 - `orderType`: `"Market"` або `"Limit"` (капіталізація!)
@@ -400,11 +461,14 @@ KC-API-KEY-VERSION: 2
        }
    }
    ```
-5. Якщо підтримує торгівлю — додати в `placeOrderRequest.validate` в `handlers/order.go`:
-   ```go
-   Exchange string `json:"exchange" validate:"required,oneof=binance okx bybit newexchange"`
-   ```
+5. Якщо підтримує торгівлю — реалізувати `Trader` (з `ClientOrderID` і, для спота,
+   `QuoteAmount`) і додати біржу в `oneof` полів `exchange` у `handlers/bot.go` та
+   `handlers/dca.go`. Ручні ордери (`handlers/order.go`) приймають `credential_id`, тож там
+   нічого міняти не треба.
 6. Якщо підтримує SpotTrader — додати compile-time check:
    ```go
    var _ exchange.SpotTrader = (*NewExchange)(nil)
    ```
+7. Якщо API віддає історію довше 90 днів з коректною пагінацією — реалізувати `HistoryLookback`.
+8. Символи нормалізувати до базового тікера (`normalizeSymbol`), бо ринки в БД зберігаються як
+   `markets (exchange, "BTC", spot|futures)`.

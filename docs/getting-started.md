@@ -3,12 +3,15 @@
 ## Вимоги
 
 **Локальний запуск:**
-- Go 1.21+
-- MySQL 8.0 (WAMP або окремо)
+- Go 1.26+
+- MySQL 8.0
+- NATS 2 (можна в Docker, див. нижче)
 - Node.js 20+ (для frontend dev-сервера)
 
 **Docker-запуск (рекомендовано):**
-- Docker Desktop 4.x
+- Docker Desktop 4.x; на Windows — WSL 2 і увімкнений компонент «Платформа віртуальної машини»
+  (якщо Docker не стартує — P-029 у `PROBLEMS.md`)
+- Окремо встановлювати MySQL не потрібно: вона працює в контейнері
 
 ---
 
@@ -16,13 +19,16 @@
 
 ```bash
 git clone <repo>
-cd tradetracker-go
+cd DyplomWork
 cp .env.example .env   # заповнити JWT_SECRET і APP_KEY
 
 docker compose up --build -d
 ```
 
-Що підіймається автоматично (10 контейнерів):
+Окрема база для експериментів, щоб не чіпати робочу `tradetracker_go`:
+`DB_NAME=tradetracker_v4_demo docker compose up --build -d`.
+
+Що підіймається автоматично (11 контейнерів; `migrate` завершується після міграцій):
 
 | Сервіс | URL | Призначення |
 |---|---|---|
@@ -37,7 +43,8 @@ docker compose up --build -d
 | MySQL | localhost:3306 | |
 | Redis | localhost:6379 | |
 
-Міграції застосовуються автоматично (one-shot `migrate` контейнер).
+Міграції 000001–000022 застосовуються автоматично (одноразовий контейнер `migrate`), разом з
+Go-backfill схеми v4 між 000019 і 000020. Ручні кроки `migrations/manual/` не застосовуються.
 
 ```bash
 # Корисні команди
@@ -61,7 +68,7 @@ make backend-redeploy     # перезібрати і оновити всі Go-�
 
 ```bash
 git clone <repo>
-cd tradetracker-go
+cd DyplomWork
 go mod download
 ```
 
@@ -93,7 +100,12 @@ REDIS_URL=
 # Telegram сповіщення (опціонально)
 TELEGRAM_BOT_TOKEN=
 TELEGRAM_CHAT_ID=
+
+# Опціонально: NATS_URL, MARKET_DATA_URL / TRADING_URL / ANALYTICS_URL,
+# SYNC_LIVE_INTERVAL (20s), SYNC_DEEP_INTERVAL (15m), ANTHROPIC_API_KEY (AI-порадник)
 ```
+
+Повний список змінних — `DescriptionsProject.md`, розділ «Змінні середовища».
 
 ### 3. База даних
 
@@ -174,19 +186,23 @@ curl http://localhost:8080/api/portfolio/ \
 ## Тести
 
 ```bash
-# Unit тести (без MySQL)
+# Unit-тести (без MySQL)
 go test ./internal/services/exchange/...
 go test ./internal/ws/...
 
-# Інтеграційні тести репозиторіїв (потрібна MySQL tradetracker_test)
-go test ./internal/models/...
+# Інтеграційні тести (потрібна MySQL): репозиторії, синк, міграція v3 → v4 → v3
+go test ./internal/models/... ./internal/services/... ./internal/datamigrate/...
 
-# Всі тести
+# Усі тести
 go test ./...
+
+# Frontend (vitest)
+cd frontend && npm test
 ```
 
-Інтеграційні тести автоматично створюють БД `tradetracker_test` і застосовують міграції.
-Для нестандартного DSN: `TEST_DB_DSN=user:pass@tcp(host:port)/tradetracker_test?parseTime=true`
+Інтеграційні тести самі створюють тестову БД і застосовують міграції.
+Для нестандартного DSN: `TEST_DB_DSN=user:pass@tcp(host:port)/tradetracker_test?parseTime=true`.
+MySQL з Docker Compose підходить (порт 3306, пароль з `DB_PASSWORD`, за замовчуванням `tradetracker`).
 
 ---
 
@@ -195,9 +211,14 @@ go test ./...
 ```bash
 make migrate-up        # застосувати всі нові
 make migrate-down      # відкотити останню
-make migrate-version   # поточна версія (має бути 17)
+make migrate-version   # поточна версія (має бути 22)
 make migrate-force     # примусово встановити версію (якщо dirty=true)
+
+go run ./cmd/migrate-data -report          # що чекає ручного розбору після переходу на v4
+go run ./cmd/migrate-data -apply-resolved  # застосувати розібрані рядки
 ```
+
+Перехід існуючої бази на v4 (бекап, перевірки, ручні кроки) — `docs/schema-v4-migration.md`.
 
 ---
 
@@ -229,5 +250,6 @@ time=2026-06-21T10:00:00 level=INFO msg="order: placed" user_id=1 exchange=binan
 | `docs/api-reference.md` | Всі HTTP та WebSocket ендпоінти |
 | `docs/exchange-adapters.md` | Деталі інтеграції кожної біржі |
 | `docs/trading-guide.md` | Ордери, боти, smart orders |
+| `docs/schema-v4-migration.md` | Перехід на схему БД v4 |
 | `DescriptionsProject.md` | Живий стан проєкту (фази, roadmap) |
 | `PROBLEMS.md` | Відомі проблеми і рішення |

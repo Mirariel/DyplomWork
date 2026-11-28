@@ -189,10 +189,14 @@ Prometheus метрики (text/plain format).
 
 ## Sync
 
-Автоматичний синк — кожні 15 хвилин. Ендпоінти для ручного запуску.
+Автоматичний синк: `sync-live` (позиції й баланси користувачів з відкритим WebSocket, кожні 20 с)
+і `sync-deep` (повний синк усіх, кожні 15 хв). Ендпоінти нижче — ручний запуск.
+Синк іде окремо по кожному ключу (`credential_id`).
 
 ### POST /api/sync/full
-Повний синк: баланси + позиції + закриті угоди (7 днів).
+Повний синк: баланси, позиції, спот-угоди (90 днів) і закриті угоди. Глибина історії закритих
+угод: OKX — до 2 років (з пагінацією), інші біржі — 90 днів. Для OKX додатково один раз
+імпортуються старіші угоди з архіву ордерів (до ~1 року). Збережена історія не видаляється.
 
 **Відповідь 200:**
 ```json
@@ -237,8 +241,7 @@ Prometheus метрики (text/plain format).
 
 | Поле | Тип | Обов'язкове | Допустимі значення |
 |---|---|---|---|
-| credential_id | int | так* | ID з `/api/portfolio/credentials` |
-| exchange | string | ні* | binance, okx, bybit (legacy, fallback якщо credential_id не вказано) |
+| credential_id | int | так | ID з `/api/portfolio/credentials` (біржа визначається ключем) |
 | symbol | string | так | BTC, ETH, SOL... |
 | side | string | так | buy, sell |
 | type | string | так | market, limit |
@@ -248,7 +251,6 @@ Prometheus метрики (text/plain format).
 | price | float | для limit | > 0 |
 | leverage | int | ні | 1–125 (для futures) |
 
-\* `credential_id` є пріоритетним. Якщо не вказано, використовується `exchange` для зворотної сумісності.
 \** Одне з `quantity` або `amount_pct` має бути вказано.
 
 **Відповідь 201:**
@@ -284,7 +286,7 @@ Prometheus метрики (text/plain format).
 
 ## Smart Orders
 
-Умовні ордери: Stop-Loss, Take-Profit, Trailing Stop. Моніторяться кожні 5 секунд.
+Умовні ордери: Stop-Loss, Take-Profit, Trailing Stop. Перевіряються при кожному оновленні цін (NATS `market.prices.updated`, ~30 с) і fallback-таймером кожні 30 с. Тригер — ціна біржі самого ринку.
 
 ### POST /api/smart-orders
 **Тіло:**
