@@ -111,16 +111,19 @@ JSON-формат відповідей збережено: `leverage` лишив
 
 Тести: `TestSyncRepository_LeverageAndMarginTransfer`, `TestPortfolio_HasPassphrase`, `TestTrades_SpotViewJSON`.
 
-## TODO (свідомо не в цьому PR)
+## TODO — статус (гілка `feat/v4-todo`)
 
-- Застосувати `migrations/manual/001` (NOT NULL) і `002` (крок d) **вручну** після перевірки продакшн-даних.
-- Ціни по біржах: `markets.current_price` поки однакова для всіх бірж символу (1:1 з v3).
-- Зв'язати fills з ордерами: адаптери не повертають id біржового ордера в спот-угодах,
-  тому `trades.order_id` для імпорту поки `NULL`, а агрегат лишається в `orders.filled_qty/avg_price`.
-- `client_order_id` для ордерів grid/DCA-ботів: вони не створюють рядків `orders`.
-- `users.id` / `assets.id` → `BIGINT`, `orders.status` → `ENUM`, `CHECK` на `smart_orders`.
-- `normalizeSymbol` не прибирає суфікс делістингованих інструментів OKX (`-OFFyyyymmdd-n`): такі угоди показуються з повним символом, як і у v3.
-- Оновити `docs/architecture.md` / `docs/api-reference.md` під v4.
+| Пункт | Статус |
+|-|-|
+| Ручні `migrations/manual/001`, `002` | **Лишається за людиною**: застосувати після перевірки продакшн-даних і бекапу. Додано `003` (див. нижче) — після `002` |
+| Ціни по біржах | Зроблено: `markets.current_price` — ціна біржі самого ринку, fallback Binance → OKX → Bybit. Оцінка портфеля, старт grid-бота, DCA і тригери смарт-ордерів — за ціною своєї біржі |
+| Fills ↔ ордери | Зроблено: адаптери Binance / OKX / Bybit віддають id ордера й угоди; імпортований fill отримує `trades.order_id` (той самий акаунт) і `exchange_trade_id`. Bybit більше не пише виконання linear (ф'ючерси) як спот-угоди |
+| `client_order_id` для ботів | Зроблено: ордери grid/DCA створюють рядки `orders` з `bot_id` і `client_order_id` до звернення до біржі; виконання/скасування сітки оновлює рядок |
+| `orders.status` → ENUM | Зроблено: `000022` (старі значення нормалізуються, невідоме → `rejected` з оригіналом в `error_message`) |
+| `users.id` / `assets.id` → BIGINT | Зроблено як ручний `manual/003`: до `002` на ці id посилаються ще 10 FK legacy-таблиць |
+| `CHECK` на `smart_orders` (`order_id` або `position_id`) | **Свідомо не зроблено**: смарт-ордер прив'язаний до символу і створює ордер лише при спрацюванні — обмеження суперечить моделі й впало б на наявних рядках |
+| Суфікс `-OFFyyyymmdd-n` OKX | Зроблено: `normalizeSymbol` його прибирає; `000021` зливає наявні ринки з базовим (дублікати угод видаляються, коментарі зберігаються) |
+| Документація | Оновлено `docs/architecture.md` (розділ «База даних») і `docs/api-reference.md` (боти, DCA, ордери, credentials, spot-trades) |
 
 ## Перевірка
 

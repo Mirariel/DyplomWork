@@ -400,38 +400,54 @@ if !ok {
 
 **Engine:** MySQL 8.0 | **БД:** `tradetracker_go` | **Pool:** max 25 з'єднань на сервіс
 
-| Таблиця | Власник (пише) | Міграція |
-|---|---|---|
-| `users` | api-gateway | 000001 |
-| `assets` | market-data | 000001 |
-| `user_portfolios` | trading, market-data | 000001 |
-| `open_positions` | trading, market-data | 000001 |
-| `position_history` | trading, market-data | 000001 |
-| `external_api_credentials` | trading | 000001 |
-| `orders` | trading | 000002 |
-| `smart_orders` | trading | 000003 |
-| `bots` + `bot_grids` | trading | 000004 |
-| `portfolio_snapshots` | trading | 000005 |
-| `dca_bots` | trading | 000006 |
-| `external_api_credentials` (label, api_key_hint) | trading | 000007 |
-| `futures_positions` **(DEPRECATED — use open_positions)** | trading | 000008 |
-| `spot_trades` | market-data | 000009 |
-| `portfolio_snapshots` (snapshot_at DATETIME) | analytics | 000010 |
-| `portfolio_snapshots` (drop unique constraint) | analytics | 000011 |
-| `portfolio_snapshots` (exchange column + index) | analytics | 000012 |
-| `position_history` (leverage `"0x"` sentinel for OKX) | market-data | 000013 |
-| `credential_groups` | trading | 000014 |
-| `credential_group_members` | trading | 000014 |
-| `orders` (credential_id, leverage) | trading | 000014 |
-| `smart_orders` (credential_id, leverage) | trading | 000014 |
-| `external_api_credentials` (dropped unique constraint) | trading | 000014 |
-| `position_history` (margin column) | market-data | 000015 |
-| `open_positions` (real margin from exchange) | market-data | 000016 |
-| `position_history` (backfill margin for existing rows) | market-data | 000017 |
+### Схема v4 (міграції 000018–000022)
 
-> **`open_positions.trade_size`** — ноціонал позиції за ціною входу (qty × ctVal × entryPrice).
-> Фіксується один раз при синку; при доливанні перераховується, бо біржа змінює avgPx/qty.
-> Використовується для стабільного відображення розміру позиції (не дрейфує з ринковою ціною).
+Усі торгові дані прив'язані до **біржового акаунту** (`api_credentials.id`), а не до пари
+(користувач, біржа): у користувача може бути кілька ключів однієї біржі. Інструмент — рядок
+`markets` (біржа + символ + spot/futures). Звіт про міграцію — `docs/schema-v4-migration.md`.
+
+| Таблиця | Що зберігає | Ключові обмеження |
+|---|---|---|
+| `users` | користувачі | `uq_users_email`, `uq_users_username` |
+| `api_credentials` | зашифровані ключі одного акаунту біржі | FK `users` CASCADE; `is_active = 0` — деактивований ключ з історією |
+| `credential_groups` + `credential_group_members` | групи акаунтів для масових ордерів | FK CASCADE |
+| `assets` | довідник монет | `uq_assets_symbol` |
+| `markets` | інструмент біржі, `current_price` — ціна **цієї біржі** | `uq_market_exchange_symbol (exchange, symbol, market_type)` |
+| `balances` | спот-баланс акаунту (`free`, `locked`, `avg_buy_price`) | `uq_balance (credential_id, asset_id)`, CASCADE від ключа |
+| `positions` | відкриті (`status='open'`) і закриті (`'closed'`) ф'ючерсні позиції | `uq_positions_open_side` (generated `open_dedup_key`), `uq_positions_closed (credential_id, market_id, closed_at, realized_pnl)` |
+| `orders` | наміри: ручні, смарт-ордерів і ботів (`bot_id`); `client_order_id` йде на біржу | `uq_orders_client_id`, `status` ENUM `new/partial/filled/cancelled/rejected` |
+| `trades` | фактичні виконання (fills); `order_id` — якщо ордер створено через застосунок | `uq_trades_import (credential_id, market_id, side, executed_at, executed_qty)` |
+| `smart_orders` | SL / TP / trailing stop | FK на `orders`, `positions` |
+| `bots` + `grid_bot_configs` / `dca_bot_configs` + `bot_grids` | grid- і DCA-боти | FK `api_credentials` RESTRICT |
+| `portfolio_snapshots` | історія вартості портфеля | — |
+
+Історія (`orders`, `trades`, `positions`, `bots`, `smart_orders`) посилається на ключ з
+`ON DELETE RESTRICT`: видалення ключа з історією деактивує його, а не стирає дані.
+
+Пізніші міграції:
+
+| Міграція | Що робить |
+|---|---|
+| 000021 | Зливає ринки делістингованих інструментів OKX (`…-OFFyyyymmdd-n`) з базовим ринком |
+| 000022 | `orders.status` → ENUM (старі значення нормалізуються) |
+
+Ручні кроки (`migrations/manual/`, не застосовуються автоматично): 001 `credential_id NOT NULL`,
+002 видалення legacy-таблиць v3 (`user_portfolios`, `open_positions`, `position_history`,
+`spot_trades`, `futures_positions`, `transactions`, `dca_bots`), 003 `users.id` / `assets.id` → BIGINT.
+
+### Ціни
+
+`PriceService` бере ціни всіх бірж (кеш Redis, TTL 30 с) і пише в `markets.current_price` ціну
+біржі самого ринку; якщо біржа символ не котирує — ціну за пріоритетом Binance → OKX → Bybit.
+Оцінка портфеля, старт grid-бота, покупки DCA і тригери смарт-ордерів беруть ціну своєї біржі.
+
+### Ордери ботів і fills
+
+Grid- і DCA-боти розміщують ордери так само, як ручні та смарт-ордери: спершу рядок `orders`
+(`bot_id`, `client_order_id`), потім біржа, потім статус. Синк спот-угод отримує від біржі id
+ордера й угоди і прив'язує fill до свого рядка `orders` (`trades.order_id`) того ж акаунту.
+
+> **`positions.notional_usd`** — ноціонал позиції за ціною входу (qty × ctVal × entryPrice).
 > На фронтенді ROI = `PnL / margin × 100` — збігається з формулою OKX.
 
 > Shared database — прагматичний підхід для дипломного проєкту.
