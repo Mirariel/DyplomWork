@@ -83,3 +83,39 @@ func TestMigration21_MergeOKXDelistedMarkets(t *testing.T) {
 		t.Errorf("trades under GRAM = %d, want 1", n)
 	}
 }
+
+// 000022: довільні старі статуси зводяться до ENUM, ALTER не падає.
+func TestMigration22_OrdersStatusEnum(t *testing.T) {
+	db, up := migrateTestDB(t, 21)
+	user := mustExec(t, db, `INSERT INTO users (username, email, password) VALUES ('u','u@t','x')`)
+	cred := mustExec(t, db, `INSERT INTO api_credentials (user_id, exchange, label, api_key_hint, api_key_encrypted, api_secret_encrypted) VALUES (?, 'okx', '', '', 'e', 'e')`, user)
+	for _, s := range []string{"new", "FILLED", "canceled", "partially_filled", "live", "", "weird"} {
+		mustExec(t, db, `INSERT INTO orders (credential_id, side, type, quantity, status) VALUES (?, 'buy', 'market', 1, ?)`, cred, s)
+	}
+
+	up()
+
+	rows := map[string]int{}
+	var list []struct {
+		Status string `db:"status"`
+		Msg    string `db:"msg"`
+	}
+	if err := db.Select(&list, `SELECT status, COALESCE(error_message,'') AS msg FROM orders`); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range list {
+		rows[r.Status]++
+		if r.Status == "rejected" && r.Msg != "unknown status: weird" {
+			t.Errorf("rejected row message %q", r.Msg)
+		}
+	}
+	want := map[string]int{"new": 3, "filled": 1, "cancelled": 1, "partial": 1, "rejected": 1}
+	for k, v := range want {
+		if rows[k] != v {
+			t.Errorf("status %s: %d, want %d (all: %v)", k, rows[k], v, rows)
+		}
+	}
+	if _, err := db.Exec(`UPDATE orders SET status = 'bogus' LIMIT 1`); err == nil {
+		t.Error("ENUM must reject unknown status")
+	}
+}

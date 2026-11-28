@@ -168,11 +168,15 @@ func TestBackfill_FullPathV3toV4(t *testing.T) {
 	if n := count(t, db, `SELECT COUNT(*) FROM orders WHERE id = 4 AND credential_id = 4`); n != 1 {
 		t.Error("pre-existing orders.credential_id was lost")
 	}
-	// довгий символ біржі (28 симв.) не загубився і не обрізаний
+	// довгий символ біржі (28 симв.) не обрізаний при backfill...
+	if n := count(t, db, `SELECT COUNT(*) FROM assets WHERE symbol = 'GRAM-USDT-SWAP-OFF20260616-2'`); n != 1 {
+		t.Errorf("long-symbol asset rows = %d, want 1", n)
+	}
+	// ...а угода делістингованого інструменту після 000021 — під базовим ринком GRAM
 	if n := count(t, db, `SELECT COUNT(*) FROM positions p JOIN markets m ON m.id = p.market_id
 		JOIN assets a ON a.id = m.base_asset_id
-		WHERE m.symbol = 'GRAM-USDT-SWAP-OFF20260616-2' AND a.symbol = m.symbol`); n != 1 {
-		t.Errorf("long-symbol history rows = %d, want 1", n)
+		WHERE m.symbol = 'GRAM' AND a.symbol = 'GRAM' AND m.symbol NOT LIKE '%-OFF%'`); n != 1 {
+		t.Errorf("delisted-instrument history rows under GRAM = %d, want 1", n)
 	}
 	// leverage string → DECIMAL
 	var lev float64
