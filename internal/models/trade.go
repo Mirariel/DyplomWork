@@ -51,21 +51,33 @@ func NewTradeRepository(db *sqlx.DB) *TradeRepository {
 	return &TradeRepository{db: db}
 }
 
-// InsertImported — угода, імпортована з біржі (order_id = NULL); дублікати
-// ігноруються (UNIQUE credential_id, market_id, side, executed_at, executed_qty).
-// Повертає true, якщо рядок вставлено.
-func (r *TradeRepository) InsertImported(t *Trade) (bool, error) {
+// InsertImported — угода, імпортована з біржі. Якщо біржа віддала id свого
+// ордера (exchangeOrderID) і цей ордер створено через застосунок (рядок у
+// orders того ж акаунту), угода прив'язується до нього (order_id); інакше
+// order_id = NULL. Дублікати (UNIQUE credential_id, market_id, side,
+// executed_at, executed_qty) не вставляються, але отримують order_id /
+// exchange_trade_id, якщо їх ще не було.
+// Повертає true, якщо вставлено новий рядок.
+func (r *TradeRepository) InsertImported(t *Trade, exchangeOrderID string) (bool, error) {
 	res, err := r.db.Exec(`
-		INSERT IGNORE INTO trades
-			(credential_id, market_id, order_id, side, execution_price, executed_qty, fee, fee_asset, executed_at)
-		VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
-		t.CredentialID, t.MarketID, t.Side, t.ExecutionPrice, t.ExecutedQty, t.Fee, t.FeeAsset, t.ExecutedAt,
+		INSERT INTO trades
+			(credential_id, market_id, order_id, exchange_trade_id, side, execution_price, executed_qty, fee, fee_asset, executed_at)
+		VALUES (?, ?,
+			(SELECT o.id FROM orders o
+			 WHERE o.credential_id = ? AND o.exchange_order_id = ? AND o.exchange_order_id != ''
+			 ORDER BY o.id DESC LIMIT 1),
+			?, ?, ?, ?, ?, ?, ?)
+		ON DUPLICATE KEY UPDATE
+			order_id          = COALESCE(order_id, VALUES(order_id)),
+			exchange_trade_id = COALESCE(exchange_trade_id, VALUES(exchange_trade_id))`,
+		t.CredentialID, t.MarketID, t.CredentialID, exchangeOrderID,
+		t.ExchangeTradeID, t.Side, t.ExecutionPrice, t.ExecutedQty, t.Fee, t.FeeAsset, t.ExecutedAt,
 	)
 	if err != nil {
 		return false, err
 	}
 	n, _ := res.RowsAffected()
-	return n > 0, nil
+	return n == 1, nil
 }
 
 // InsertFill — виконання власного ордера (order_id заповнений).

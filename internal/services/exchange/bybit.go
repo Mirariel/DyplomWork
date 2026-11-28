@@ -279,7 +279,9 @@ var _ SpotTrader = (*Bybit)(nil)
 func (by *Bybit) GetRecentTrades(creds Credentials, startMs, endMs int64) ([]SpotTrade, error) {
 	var result []SpotTrade
 
-	for _, cat := range []string{"spot", "linear"} {
+	// Лише spot: виконання linear (ф'ючерси) записувались би як спот-угоди
+	// (ринок market_type = spot) і псували avg_buy_price.
+	for _, cat := range []string{"spot"} {
 		cursor := ""
 		for page := 0; page < 10; page++ {
 			params := map[string]string{
@@ -304,6 +306,8 @@ func (by *Bybit) GetRecentTrades(creds Credentials, startMs, endMs int64) ([]Spo
 						ExecFee     string `json:"execFee"`
 						FeeCurrency string `json:"feeCurrency"`
 						ExecTime    string `json:"execTime"`
+						OrderId     string `json:"orderId"`
+						ExecId      string `json:"execId"`
 					} `json:"list"`
 					NextPageCursor string `json:"nextPageCursor"`
 				} `json:"result"`
@@ -331,6 +335,9 @@ func (by *Bybit) GetRecentTrades(creds Credentials, startMs, endMs int64) ([]Spo
 					Fee:      fee,
 					FeeAsset: t.FeeCurrency,
 					TradedAt: ts,
+
+					ExchangeOrderID: t.OrderId,
+					ExchangeTradeID: t.ExecId,
 				})
 			}
 

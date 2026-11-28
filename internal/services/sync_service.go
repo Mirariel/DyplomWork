@@ -453,7 +453,8 @@ func (s *SyncService) processSpotTrades(c credWithKeys, trades []exchange.SpotTr
 			Fee:            t.Fee,
 			FeeAsset:       t.FeeAsset,
 			ExecutedAt:     time.UnixMilli(t.TradedAt).UTC(),
-		})
+			ExchangeTradeID: nonEmpty(t.ExchangeTradeID),
+		}, t.ExchangeOrderID)
 		if err == nil && ok {
 			inserted++
 		}
@@ -506,4 +507,12 @@ func (s *SyncService) getExchange(name string) exchange.Exchange {
 		return nil
 	}
 	return ex
+}
+
+// nonEmpty — nil для порожнього (або нульового) id біржі.
+func nonEmpty(s string) *string {
+	if s == "" || s == "0" {
+		return nil
+	}
+	return &s
 }

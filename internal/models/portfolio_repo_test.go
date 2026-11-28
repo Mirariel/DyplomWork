@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/okochadmytro/tradetracker/internal/models"
 )
@@ -358,5 +359,52 @@ func TestTrades_SpotViewJSON(t *testing.T) {
 	}
 	if got["traded_at"].(float64) <= 0 || got["symbol"] != "BTC" || got["quantity"].(float64) != 0.5 {
 		t.Errorf("values: %s", raw)
+	}
+}
+
+// Fill, імпортований з біржі, прив'язується до власного ордера за
+// exchange_order_id того ж акаунту; чужий акаунт не прив'язується.
+func TestTrades_InsertImportedLinksOrder(t *testing.T) {
+	ma := setupMultiAccount(t, "link")
+	repo := models.NewTradeRepository(testDB)
+	m := market(t, "binance", "ETH", "spot")
+	orderID := exec(t, `INSERT INTO orders (credential_id, market_id, exchange_order_id, side, type, quantity, status)
+		VALUES (?, ?, '777', 'buy', 'market', 1, 'filled')`, ma.binanceA, m)
+
+	tid := "t-1"
+	tr := &models.Trade{CredentialID: ma.binanceA, MarketID: m, Side: "buy", ExecutionPrice: 10, ExecutedQty: 1,
+		ExecutedAt: time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC), ExchangeTradeID: &tid}
+	ok, err := repo.InsertImported(tr, "777")
+	if err != nil || !ok {
+		t.Fatalf("insert: ok=%v err=%v", ok, err)
+	}
+	// той самий order id на іншому акаунті — без прив'язки
+	other := *tr
+	other.CredentialID = ma.binanceB
+	if _, err := repo.InsertImported(&other, "777"); err != nil {
+		t.Fatal(err)
+	}
+	fills, err := repo.ListByOrder(orderID)
+	if err != nil || len(fills) != 1 || fills[0].CredentialID != ma.binanceA || fills[0].ExchangeTradeID == nil {
+		t.Fatalf("ListByOrder: %+v %v", fills, err)
+	}
+
+	// Повторний імпорт без order id — не дубль і прив'язка не губиться;
+	// раніше імпортована угода без прив'язки отримує її пізніше.
+	if ok, _ := repo.InsertImported(tr, ""); ok {
+		t.Error("duplicate reported as inserted")
+	}
+	var n int
+	_ = testDB.Get(&n, `SELECT COUNT(*) FROM trades WHERE order_id = ?`, orderID)
+	if n != 1 {
+		t.Errorf("linked trades = %d, want 1", n)
+	}
+	exec(t, `UPDATE orders SET exchange_order_id = '888' WHERE id = ?`, orderID)
+	if _, err := repo.InsertImported(&other, "999"); err != nil {
+		t.Fatal(err)
+	}
+	_ = testDB.Get(&n, `SELECT COUNT(*) FROM trades WHERE credential_id = ? AND order_id IS NULL`, ma.binanceB)
+	if n != 1 {
+		t.Errorf("account B trade must stay unlinked, got %d unlinked", n)
 	}
 }
