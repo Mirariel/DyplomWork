@@ -303,3 +303,60 @@ func TestLeverageJSON(t *testing.T) {
 		t.Error("NormalizeMarginMode")
 	}
 }
+
+// P-HAS-PASS: has_passphrase обчислюється з passphrase_encrypted (раніше завжди false).
+func TestPortfolio_HasPassphrase(t *testing.T) {
+	ma := setupMultiAccount(t, "pass")
+	repo := models.NewPortfolioRepository(testDB)
+	exec(t, `UPDATE api_credentials SET passphrase_encrypted = 'enc' WHERE id = ?`, ma.okx)
+
+	creds, err := repo.GetCredentials(ma.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range creds {
+		if want := c.ID == ma.okx; c.HasPassphrase != want {
+			t.Errorf("cred %d (%s): has_passphrase=%v, want %v", c.ID, c.Exchange, c.HasPassphrase, want)
+		}
+	}
+	one, err := repo.GetCredentialByID(ma.okx, ma.user.ID)
+	if err != nil || !one.HasPassphrase {
+		t.Errorf("GetCredentialByID: has_passphrase=%v err=%v, want true", one.HasPassphrase, err)
+	}
+	byIDs, err := repo.GetCredentialsByIDs([]int64{ma.okx, ma.binanceA}, ma.user.ID)
+	if err != nil || len(byIDs) != 2 {
+		t.Fatalf("GetCredentialsByIDs: %v %v", byIDs, err)
+	}
+	for _, c := range byIDs {
+		if c.HasPassphrase != (c.ID == ma.okx) {
+			t.Errorf("GetCredentialsByIDs cred %d: has_passphrase=%v", c.ID, c.HasPassphrase)
+		}
+	}
+}
+
+// P-SPOT-JSON: GET /api/spot-trades віддає snake_case-ключі, як чекає api.ts.
+func TestTrades_SpotViewJSON(t *testing.T) {
+	ma := setupMultiAccount(t, "spot")
+	m := market(t, "binance", "BTC", "spot")
+	exec(t, `INSERT INTO trades (credential_id, market_id, side, execution_price, executed_qty, fee, fee_asset, executed_at)
+		VALUES (?, ?, 'buy', 100, 0.5, 0.1, 'USDT', '2026-10-01 10:00:00')`, ma.binanceA, m)
+
+	rows, err := models.NewTradeRepository(testDB).GetSpotByUser(ma.user.ID, "")
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("GetSpotByUser: %v %v", rows, err)
+	}
+	raw, _ := json.Marshal(rows[0])
+	var got map[string]interface{}
+	_ = json.Unmarshal(raw, &got)
+	for _, k := range []string{"id", "user_id", "exchange", "symbol", "side", "quantity", "price", "fee", "fee_asset", "traded_at"} {
+		if _, ok := got[k]; !ok {
+			t.Errorf("missing key %q in %s", k, raw)
+		}
+	}
+	if len(got) != 10 {
+		t.Errorf("unexpected keys in %s", raw)
+	}
+	if got["traded_at"].(float64) <= 0 || got["symbol"] != "BTC" || got["quantity"].(float64) != 0.5 {
+		t.Errorf("values: %s", raw)
+	}
+}

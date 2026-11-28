@@ -89,7 +89,8 @@ JSON-формат відповідей збережено: `leverage` лишив
 2. **`POST /api/bots`, `POST /api/dca`** приймають нове опційне поле `credential_id`.
    Якщо в користувача кілька активних ключів на біржі і поле не передано, буде **422**
    (`credential_id is required`). Для одного ключа поведінка не змінилась.
-   **TODO фронтенд:** додати вибір акаунту в `CoinModal` / `GridBots` / `DCABots`.
+   Фронтенд (`fix/v4-known-bugs`): `CoinModal` / `GridBots` / `DCABots` мають вибір акаунту
+   (`components/AccountSelect.tsx`) і завжди передають `credential_id`.
 3. **`DELETE /api/portfolio/credentials/:id`.** Якщо в ключа є історія, ключ **деактивується**
    (`is_active = 0`): зникає зі списків і синку, баланси й відкриті позиції видаляються,
    історія лишається. Відповідь та сама.
@@ -98,15 +99,17 @@ JSON-формат відповідей збережено: `leverage` лишив
 5. Ордери (ручні та від смарт-ордерів) тепер передають на біржу `client_order_id`:
    Binance `newClientOrderId`, OKX `clOrdId`, Bybit `orderLinkId`.
 
-## Знайдені баги (не виправлені в межах рефакторингу)
+## Знайдені баги (виправлено окремо, гілка `fix/v4-known-bugs`)
 
-| ID | Що | Де |
-|-|-|-|
-| P-SYNC-MARGIN | SQL `transferMarginToHistory` у v3 некоректний (`WHERE` перед `SET` → 1064), помилку ігнорували: маржа ніколи не переносилась. Перенесено 1:1 як задокументований no-op. Пропонований фікс: `UPDATE positions ph JOIN positions op ON op.credential_id=ph.credential_id AND op.market_id=ph.market_id AND op.side=ph.side AND op.status='open' JOIN (SELECT credential_id, market_id, side, MAX(closed_at) mc FROM positions WHERE status='closed' GROUP BY 1,2,3) last ON last.credential_id=ph.credential_id AND last.market_id=ph.market_id AND last.side=ph.side AND last.mc=ph.closed_at SET ph.margin=op.margin WHERE ph.status='closed' AND ph.margin=0 AND op.margin>0 AND op.credential_id=? AND op.updated_at<?` | `services/sync_repository.go` |
-| P-SYNC-LEV | Невідоме плече закритої угоди береться з відкритої позиції того ж користувача і символу **на будь-якій біржі** (фільтра біржі не було й у v3) | `services/sync_repository.go: insertHistory` |
-| P-SPOT-JSON | `GET /api/spot-trades` віддає ключі в PascalCase (`ID`, `TradedAt`), бо стара структура не мала json-тегів, а `api.ts` чекає snake_case. Контракт перенесено 1:1 | `models/trade.go: SpotTradeView` |
-| P-HAS-PASS | `has_passphrase` у `GET /portfolio/credentials` завжди `false` (поле не обчислюється й у v3) | `models/portfolio.go` |
-| P-SPOT-LOCALS | `GET /api/spot-trades` завжди відповідає 500: хендлер читає `c.Locals("userID")`, а middleware кладе ключ `"user_id"`. Так само на `master`, рефакторинг цього не зачіпав | `handlers/spot_trades.go` |
+| ID | Що було | Виправлення | Де |
+|-|-|-|-|
+| P-SYNC-MARGIN | SQL `transferMarginToHistory` у v3 некоректний (`WHERE` перед `SET` → 1064), маржа ніколи не переносилась | Робочий multi-table `UPDATE` (derived table з `GROUP BY`, без 1093); маржа переходить лише в найновіший закритий запис з `margin = 0` | `services/sync_repository.go` |
+| P-SYNC-LEV | Невідоме плече закритої угоди бралося з відкритої позиції того ж символу **на будь-якій біржі** | Лише з відкритої позиції того ж `credential_id` і `market_id`, та сама сторона — пріоритетна | `services/sync_repository.go: insertHistory` |
+| P-SPOT-JSON | `GET /api/spot-trades` віддавав PascalCase (`ID`, `TradedAt`), а `api.ts` чекає snake_case | json-теги snake_case; прибрано завжди нульове `CreatedAt` | `models/trade.go: SpotTradeView` |
+| P-HAS-PASS | `has_passphrase` у `GET /portfolio/credentials` завжди `false` | Обчислюється з `passphrase_encrypted` у `GetCredentials*` | `models/portfolio.go` |
+| P-SPOT-LOCALS | `GET /api/spot-trades` завжди 500: читав `c.Locals("userID")`, middleware кладе `"user_id"` | `middleware.GetUserID(c)`, 401 без користувача | `handlers/spot_trades.go` |
+
+Тести: `TestSyncRepository_LeverageAndMarginTransfer`, `TestPortfolio_HasPassphrase`, `TestTrades_SpotViewJSON`.
 
 ## TODO (свідомо не в цьому PR)
 
@@ -128,5 +131,5 @@ JSON-формат відповідей збережено: `leverage` лишив
   000001→000020 з backfill, усі сервіси health = ok. Наскрізна перевірка API: register/login,
   credentials, grid/DCA/smart orders, portfolio/history/futures/orders/analytics, sync,
   видалення ключа з історією (деактивовано). Два ключі Binance без `credential_id` → 422.
-  `GET /api/spot-trades` → 500 — наявний баг P-SPOT-LOCALS.
+  `GET /api/spot-trades` → 500 — баг P-SPOT-LOCALS (виправлено в `fix/v4-known-bugs`).
 - Робочу БД `tradetracker_go` ці зміни не зачіпали.

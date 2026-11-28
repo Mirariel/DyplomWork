@@ -240,11 +240,19 @@ func splitExchanges(s string) []interface{} {
 	return result
 }
 
+// fillHasPassphrase обчислює похідне поле HasPassphrase (db:"-").
+func fillHasPassphrase(items []ApiCredential) {
+	for i := range items {
+		items[i].HasPassphrase = items[i].PassphraseEncrypted != nil && *items[i].PassphraseEncrypted != ""
+	}
+}
+
 func (r *PortfolioRepository) GetCredentials(userID int64) ([]ApiCredential, error) {
 	items := make([]ApiCredential, 0)
 	err := r.db.Select(&items,
 		`SELECT `+CredentialColumns+` FROM api_credentials WHERE user_id = ? AND is_active = 1`,
 		userID)
+	fillHasPassphrase(items)
 	return items, err
 }
 
@@ -254,6 +262,7 @@ func (r *PortfolioRepository) GetCredentialByID(id, userID int64) (*ApiCredentia
 	err := r.db.Get(&c,
 		`SELECT `+CredentialColumns+` FROM api_credentials WHERE id = ? AND user_id = ? AND is_active = 1`,
 		id, userID)
+	c.HasPassphrase = c.PassphraseEncrypted != nil && *c.PassphraseEncrypted != ""
 	return &c, err
 }
 
@@ -271,6 +280,7 @@ func (r *PortfolioRepository) GetCredentialsByIDs(ids []int64, userID int64) ([]
 	query = r.db.Rebind(query)
 	items := make([]ApiCredential, 0, len(ids))
 	err = r.db.Select(&items, query, args...)
+	fillHasPassphrase(items)
 	return items, err
 }
 

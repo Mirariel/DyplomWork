@@ -82,18 +82,32 @@ func (r *syncRepository) upsertPosition(p positionRow) error {
 	return err
 }
 
-// transferMarginToHistory — мало переносити початкову маржу з відкритої
-// позиції, що закривається, у найновіший закритий запис з margin = 0.
+// transferMarginToHistory — переносить маржу з відкритої позиції, що
+// закривається (не оновилась під час синку), у найновіший закритий запис того
+// ж акаунту/ринку/сторони, якщо в ньому margin = 0 (біржа не віддала плече).
 //
-// TODO(v4-report, P-SYNC-MARGIN): у v3 SQL цієї функції був синтаксично
-// некоректний (WHERE стояв перед SET у multi-table UPDATE), тому MySQL
-// завжди повертав 1064, помилку ігнорували, і маржа НІКОЛИ не переносилась.
-// Рефакторинг переносить поведінку 1:1 (без ефекту) і не виправляє логіку
-// мовчки. Пропонований запит для окремого фіксу — у звіті PR.
+// P-SYNC-MARGIN: у v3 SQL був некоректний (WHERE перед SET → 1064), помилку
+// ігнорували, і маржа ніколи не переносилась. Derived table `last` з GROUP BY
+// MySQL матеріалізує, тож self-join на positions не дає помилки 1093.
 func (r *syncRepository) transferMarginToHistory(credentialID int64, syncStart time.Time) error {
-	_ = credentialID
-	_ = syncStart
-	return nil
+	_, err := r.db.Exec(`
+		UPDATE positions ph
+		JOIN positions op
+		  ON op.credential_id = ph.credential_id AND op.market_id = ph.market_id
+		 AND op.side = ph.side AND op.status = 'open'
+		JOIN (
+			SELECT credential_id, market_id, side, MAX(closed_at) AS mc
+			FROM positions
+			WHERE status = 'closed' AND credential_id = ?
+			GROUP BY credential_id, market_id, side
+		) last
+		  ON last.credential_id = ph.credential_id AND last.market_id = ph.market_id
+		 AND last.side = ph.side AND last.mc = ph.closed_at
+		SET ph.margin = op.margin
+		WHERE ph.status = 'closed' AND ph.margin = 0 AND op.margin > 0
+		  AND op.credential_id = ? AND op.updated_at < ?`,
+		credentialID, credentialID, syncStart)
+	return err
 }
 
 // deleteStalePositions — видаляє відкриті позиції акаунту, що не оновились під
@@ -158,17 +172,16 @@ func (r *syncRepository) transferCommentsToHistory(credentialID int64, syncStart
 // значення нулем. Якщо невідомий — намагається взяти з відкритої позиції.
 func (r *syncRepository) insertHistory(h historyRow) error {
 	if h.Leverage == 0 {
-		// 1:1 з v3: шукали відкриту позицію того ж користувача і символу,
-		// БЕЗ фільтра біржі (див. звіт, P-SYNC-LEV — підозріло, не змінено).
+		// P-SYNC-LEV: плече беремо лише з відкритої позиції ТОГО Ж акаунту і
+		// ринку (у v3 — будь-яка біржа користувача з тим самим символом).
+		// Позиція тієї ж сторони — пріоритетна (hedge mode).
 		var lev float64
 		if err := r.db.Get(&lev, `
-			SELECT p.leverage FROM positions p
-			JOIN api_credentials c ON c.id = p.credential_id
-			JOIN markets m         ON m.id = p.market_id
-			WHERE c.user_id = (SELECT user_id FROM api_credentials WHERE id = ?)
-			  AND m.symbol = ? AND p.status = 'open'
+			SELECT leverage FROM positions
+			WHERE credential_id = ? AND market_id = ? AND status = 'open'
+			ORDER BY (side = ?) DESC
 			LIMIT 1`,
-			h.CredentialID, h.Symbol); err == nil && lev != 0 && lev != 1 {
+			h.CredentialID, h.MarketID, h.Side); err == nil && lev != 0 && lev != 1 {
 			h.Leverage = models.Leverage(lev)
 		}
 	}
