@@ -126,6 +126,21 @@ func (r *OrderRepository) UpdateStatus(id int64, exchangeOrderID, status string,
 	return err
 }
 
+// UpdateStatusByExchangeID — оновлення ордера акаунту за id біржового ордера
+// (ордери ботів: статус дізнаємось опитуванням біржі). filled_qty / avg_price
+// не перезаписуються нулями, якщо біржа їх не віддала.
+func (r *OrderRepository) UpdateStatusByExchangeID(credentialID int64, exchangeOrderID, status string, filledQty, avgPrice float64) error {
+	_, err := r.db.Exec(`
+		UPDATE orders
+		SET status     = ?,
+		    filled_qty = IF(? > 0, ?, filled_qty),
+		    avg_price  = IF(? > 0, ?, avg_price)
+		WHERE credential_id = ? AND exchange_order_id = ?`,
+		status, filledQty, filledQty, avgPrice, avgPrice, credentialID, exchangeOrderID,
+	)
+	return err
+}
+
 // MarkFailed зберігає помилку розміщення.
 func (r *OrderRepository) MarkFailed(id int64, errMsg string) error {
 	_, err := r.db.Exec(

@@ -17,6 +17,7 @@ import (
 // потім планує наступну покупку через interval_hours годин.
 type DCAService struct {
 	dcaBots   *models.DCABotRepository
+	orders    *models.OrderRepository // покупки — рядки orders з bot_id
 	portfolio *models.PortfolioRepository
 	price     *PriceService
 	enc       *EncryptionService
@@ -27,6 +28,7 @@ type DCAService struct {
 
 func NewDCAService(
 	dcaBots *models.DCABotRepository,
+	orders *models.OrderRepository,
 	portfolio *models.PortfolioRepository,
 	price *PriceService,
 	enc *EncryptionService,
@@ -35,6 +37,7 @@ func NewDCAService(
 ) *DCAService {
 	return &DCAService{
 		dcaBots:   dcaBots,
+		orders:    orders,
 		portfolio: portfolio,
 		price:     price,
 		enc:       enc,
@@ -100,9 +103,8 @@ func (s *DCAService) CheckAndBuy(ctx context.Context) {
 
 func (s *DCAService) executeBuy(bot models.DCABot) {
 	// Отримуємо поточну ціну для розрахунку кількості
-	prices := s.price.GetLivePrices([]string{bot.Symbol})
-	currentPrice, ok := prices[bot.Symbol]
-	if !ok || currentPrice <= 0 {
+	currentPrice := s.price.LivePriceFor(bot.Exchange, bot.Symbol)
+	if currentPrice <= 0 {
 		s.logger.Error("dca: cannot get price", "bot_id", bot.ID, "symbol", bot.Symbol)
 		errMsg := "cannot get current price for " + bot.Symbol
 		_ = s.dcaBots.SetStatus(bot.ID, "stopped", &errMsg)
@@ -133,13 +135,15 @@ func (s *DCAService) executeBuy(bot models.DCABot) {
 		return
 	}
 
-	placed, err := trader.PlaceOrder(creds, exchange.PlaceOrderRequest{
-		Symbol:   bot.Symbol,
-		Side:     exchange.OrderSideBuy,
-		Type:     exchange.OrderTypeMarket,
-		Category: exchange.OrderCategory(bot.Category),
-		Quantity: qty,
-	})
+	placed, err := placeTrackedOrder(s.orders, trader, creds,
+		botOrder{BotID: bot.ID, CredentialID: bot.CredentialID, MarketID: bot.MarketID},
+		exchange.PlaceOrderRequest{
+			Symbol:   bot.Symbol,
+			Side:     exchange.OrderSideBuy,
+			Type:     exchange.OrderTypeMarket,
+			Category: exchange.OrderCategory(bot.Category),
+			Quantity: qty,
+		})
 	if err != nil {
 		s.logger.Error("dca: place order failed",
 			"bot_id", bot.ID, "symbol", bot.Symbol, "qty", qty, "error", err)

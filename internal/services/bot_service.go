@@ -16,6 +16,7 @@ import (
 // CheckBots — перевіряє виконання ордерів і поновлює сітку (викликати кожні 10с).
 type BotService struct {
 	bots      *models.BotRepository
+	orders    *models.OrderRepository // ордери сітки — рядки orders з bot_id
 	portfolio *models.PortfolioRepository
 	enc       *EncryptionService
 	exchanges map[string]exchange.Exchange
@@ -24,12 +25,14 @@ type BotService struct {
 
 func NewBotService(
 	bots *models.BotRepository,
+	orders *models.OrderRepository,
 	portfolio *models.PortfolioRepository,
 	enc *EncryptionService,
 	logger *slog.Logger,
 ) *BotService {
 	return &BotService{
 		bots:      bots,
+		orders:    orders,
 		portfolio: portfolio,
 		enc:       enc,
 		exchanges: exchange.Registry(),
@@ -103,7 +106,7 @@ func (s *BotService) Start(botID, userID int64, currentPrice float64) error {
 			continue
 		}
 
-		result, err := trader.PlaceOrder(creds, exchange.PlaceOrderRequest{
+		result, err := placeTrackedOrder(s.orders, trader, creds, botOrderOf(bot), exchange.PlaceOrderRequest{
 			Symbol:   bot.Symbol,
 			Side:     exchange.OrderSide(g.Side),
 			Type:     exchange.OrderTypeLimit,
@@ -172,7 +175,9 @@ func (s *BotService) Stop(botID, userID int64) error {
 			if err != nil {
 				s.logger.Warn("bot: cancel order failed",
 					"bot_id", botID, "order_id", *g.ExchangeOrderID, "error", err)
+				continue
 			}
+			syncTrackedOrder(s.orders, bot.CredentialID, *g.ExchangeOrderID, "cancelled", 0, 0)
 		}
 	}
 
@@ -243,6 +248,7 @@ func (s *BotService) checkBot(bot models.Bot) {
 
 		// Ордер виконано — оновлюємо БД
 		_ = s.bots.UpdateGrid(g.ID, *g.ExchangeOrderID, "filled")
+		syncTrackedOrder(s.orders, bot.CredentialID, *g.ExchangeOrderID, string(live.Status), live.FilledQty, live.AvgPrice)
 
 		// Рахуємо profit від round-trip (одна сторона = половина спреду)
 		profit := gridSpacing * bot.QtyPerGrid
@@ -280,7 +286,7 @@ func (s *BotService) placeCounterOrder(
 		return
 	}
 
-	result, err := trader.PlaceOrder(creds, exchange.PlaceOrderRequest{
+	result, err := placeTrackedOrder(s.orders, trader, creds, botOrderOf(&bot), exchange.PlaceOrderRequest{
 		Symbol:   bot.Symbol,
 		Side:     exchange.OrderSide(counterSide),
 		Type:     exchange.OrderTypeLimit,
@@ -321,3 +327,8 @@ func (s *BotService) calcLevels(low, high float64, grids int) []float64 {
 	return levels
 }
 
+
+// botOrderOf — прив'язка ордерів grid-бота в orders.
+func botOrderOf(bot *models.Bot) botOrder {
+	return botOrder{BotID: bot.ID, CredentialID: bot.CredentialID, MarketID: bot.MarketID}
+}
