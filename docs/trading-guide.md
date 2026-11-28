@@ -29,7 +29,8 @@ curl -X POST http://localhost:8080/api/portfolio/credentials \
   }'
 ```
 
-Для OKX і KuCoin додати `"passphrase"`:
+Для OKX і KuCoin додати `"passphrase"`. Це пароль, який користувач сам задав під час створення
+API-ключа на біржі; це не пароль від акаунта:
 ```json
 {
   "exchange":   "okx",
@@ -48,6 +49,15 @@ curl -X POST http://localhost:8080/api/portfolio/credentials \
 | Bybit | `Read-Write` → `Orders` + `Positions` |
 
 **Ніколи не вмикати `Withdrawal` — це небезпечно.**
+
+### 3. Кілька ключів однієї біржі
+
+Можна підключити кілька ключів однієї біржі (основний акаунт і субакаунти). Кожен ключ — окремий
+біржовий акаунт: баланси, позиції, історія й ордери зберігаються окремо по `credential_id`.
+Тому ордери й боти приймають `credential_id` (вибір акаунта в UI — `AccountSelect`).
+
+Видалення ключа, у якого є історія, лише **деактивує** його: ключ зникає зі списків і синку,
+поточні баланси й відкриті позиції видаляються, а історія угод, ордерів і ботів лишається.
 
 ---
 
@@ -89,8 +99,8 @@ curl -X DELETE http://localhost:8080/api/credential-groups/1 -H "Authorization: 
 
 ## Звичайні ордери
 
-> **Зміна у Phase 17:** поле `exchange` замінене на `credential_id` (ID конкретного API-ключа).
-> Поле `exchange` ще приймається для зворотної сумісності, але `credential_id` є пріоритетним.
+Ордер завжди розміщується від конкретного акаунта: `credential_id` (ID ключа з
+`GET /api/portfolio/credentials`) обов'язковий, біржа визначається ключем.
 
 ### 8 типів ордерів (Frontend)
 
@@ -205,20 +215,25 @@ curl -X DELETE http://localhost:8080/api/orders/42 -H "Authorization: Bearer <to
 
 ```
 POST /api/orders → Валідація → Decrypt credentials
-    → INSERT orders (status=new) — запис завжди є в БД
-    → PlaceOrder на біржі
+    → NewClientOrderID() + INSERT orders (status=new, client_order_id) — запис завжди є в БД
+    → PlaceOrder на біржі (client_order_id передається як newClientOrderId / clOrdId / orderLinkId)
         ├── Успіх → UpdateStatus(exchange_order_id, "new")
         └── Помилка → MarkFailed("rejected", errMsg) → 502
 ```
+
+`client_order_id` генерується **до** звернення до біржі. Якщо запит повторюється після мережевого
+таймауту, біржа відхиляє дублікат з тим самим id, тож другий ордер не з'являється.
+Так само працюють ордери смарт-ордерів і ботів (у ботів є ще `bot_id`).
+
+Синк спот-угод прив'язує фактичні виконання (fills) до свого ордера: `trades.order_id`.
 
 ---
 
 ## Smart Orders
 
-Умовні ордери що автоматично виконуються при досягненні ціни. Перевірка кожні **5 секунд**.
-
-> **Phase 17:** Smart orders тепер використовують `credential_id` замість `exchange`.
-> Поле `exchange` ще приймається для зворотної сумісності.
+Умовні ордери, що автоматично виконуються при досягненні ціни. Перевірка відбувається при кожному
+оновленні цін (подія NATS `market.prices.updated`, приблизно раз на 30 с) і додатково
+fallback-таймером кожні 30 с. Порівнюється ціна біржі самого ринку. `credential_id` обов'язковий.
 
 ### Stop-Loss
 
@@ -310,6 +325,7 @@ curl -X POST http://localhost:8080/api/bots \
   -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
   -d '{
+    "credential_id": 1,
     "exchange":     "binance",
     "symbol":       "BTC",
     "category":     "spot",
@@ -323,6 +339,9 @@ curl -X POST http://localhost:8080/api/bots \
 curl -X POST http://localhost:8080/api/bots/1/start \
   -H "Authorization: Bearer <token>"
 ```
+
+`credential_id` можна не передавати, якщо в користувача один активний ключ цієї біржі. Якщо ключів
+кілька, без нього буде **422** `credential_id is required`. Те саме для DCA-ботів.
 
 З параметрами вище: 10 рівнів у діапазоні $60k–$70k, по 0.001 BTC на кожен рівень.
 Крок між рівнями: ($70k − $60k) / 10 = $1000.
@@ -357,8 +376,10 @@ curl -X POST http://localhost:8080/api/dca \
   -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
   -d '{
+    "credential_id":  1,
     "exchange":       "binance",
     "symbol":         "BTC",
+    "category":       "spot",
     "amount_usd":     100,
     "interval_hours": 24
   }'
@@ -371,12 +392,15 @@ curl -X POST "http://localhost:8080/api/dca/1/start?buy_now=true" \
 ### Логіка роботи
 
 ```
-Кожні 5 хвилин: перевіряти DCA боти де next_buy_at <= now()
-    → qty = amount_usd / live_price
-    → PlaceOrder(market buy, qty)
+Кожні 5 хвилин: перевіряти DCA-боти, де next_buy_at <= now()
+    → рядок orders (bot_id, client_order_id)
+    → PlaceOrder(market buy, QuoteAmount = amount_usd) — кількість рахує біржа
     → total_invested += amount_usd, orders_placed++
     → next_buy_at = now() + interval_hours
 ```
+
+Купівля «на суму» (`QuoteAmount`): Binance `quoteOrderQty`, OKX `tgtCcy=quote_ccy`,
+Bybit `marketUnit=quoteCoin`. Так біржа сама округлює кількість до кроку лоту.
 
 ### Моніторинг
 
@@ -409,7 +433,9 @@ curl http://localhost:8080/api/dca/1 -H "Authorization: Bearer <token>"
 | `ETH` | `ETHUSDT` | `ETH-USDT` | `ETHUSDT` |
 | `SOL` | `SOLUSDT` | `SOL-USDT` | `SOLUSDT` |
 
-Для futures OKX: `BTC` → `BTC-USDT-SWAP`
+Для futures OKX: `BTC` → `BTC-USDT-SWAP`. Адаптер сам додає quote, тож не передавайте `BTCUSDT`
+(інакше вийде `BTCUSDTUSDT`, див. P-052). Суфікс делістингованих інструментів OKX
+(`-OFFyyyymmdd-n`) при синку відкидається.
 
 ---
 
@@ -423,8 +449,9 @@ curl http://localhost:8080/api/dca/1 -H "Authorization: Bearer <token>"
 
 ### 422 — помилка валідації
 ```json
-{ "error": "Exchange: oneof; Price: gt" }
+{ "error": "credentialid: required; price: gt" }
 ```
+Також 422 `credential_id is required` для ботів, якщо ключів біржі кілька.
 
 ### 502 — помилка API біржі
 ```json
@@ -437,8 +464,9 @@ curl http://localhost:8080/api/dca/1 -H "Authorization: Bearer <token>"
 ## Telegram сповіщення
 
 Якщо задані `TELEGRAM_BOT_TOKEN` і `TELEGRAM_CHAT_ID` в `.env` — сервер надсилає сповіщення при:
-- Smart Order triggered / failed
-- DCA Bot виконав покупку
-- Grid Bot помилка
+- Smart Order спрацював / помилка
+- DCA-бот виконав покупку
+
+Grid-бот і помилки DCA-бота сповіщень не надсилають.
 
 Налаштування: `POST /api/portfolio/credentials` не потрібне — береться з `.env`.

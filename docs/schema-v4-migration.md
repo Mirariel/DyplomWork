@@ -38,8 +38,9 @@
   Смарт-ордери й боти без ключа не виконуються. Нічого не вгадується.
 
 **Скільки рядків потрапило в `_migration_manual_review`:**
-- реальні дані: **не порахувати з цієї машини**. На ПК розробки не було бази з реальними даними
-  (Docker не працював, тому `mysql_data` не існував). Запит із пункту 2 вище треба виконати на проді;
+- реальні дані: **не пораховано**. Робочу базу міграцією не чіпали. Демо-стек
+  (`tradetracker_v4_demo`) створювався з нуля вже на v4. Запит із пункту 2 вище треба виконати
+  на проді;
 - репетиція на синтетичних даних (`cmd/migrate-data/testdata/legacy_seed.sql`): **9 рядків**.
   Це 7 рядків користувача з двома ключами Binance і 2 рядки користувача без ключа на біржі.
   Усе інше перенеслось автоматично:
@@ -63,14 +64,14 @@
 
 | Що | Чому |
 |-|-|
-| `users.id`, `assets.id` лишаються `INT` | таблиць немає в мапінгу; зміна типу PK зачепила б усі FK |
+| `users.id`, `assets.id` лишаються `INT` до ручного `manual/003` | зміна типу PK зачепила б FK legacy-таблиць, тому вона йде після `002` |
 | `assets.symbol` `VARCHAR(20)` → `VARCHAR(30)` | у v3 історія тримала символ у власному `VARCHAR(30)`; у v4 кожен ринок посилається на `assets`, і довгі символи бірж (делістингований OKX `GRAM-USDT-SWAP-OFF20260616-2`) обрізались, тож backfill падав, а синк губив угоди |
 | `credential_id` NULLable до ручного розбору | вимога завдання (не вгадувати) |
 | `positions.notional_usd` | зберігає `trade_size` / `max_size`; без нього губляться дані, а від нього залежить формула margin (000017) |
 | `trades.executed_at DATETIME(3)` | `spot_trades.traded_at` був у мс; `TIMESTAMP` не приймає 0 і втрачає мс (дедуплікація) |
 | `orders.leverage`, `smart_orders.side/quantity/leverage` лишились | UI показує плече ордера; без side/quantity смарт-ордер неможливо виконати |
 | немає `CHECK (order_id OR position_id)` на `smart_orders` | наявні смарт-ордери прив'язані до символу, constraint упав би на реальних даних |
-| `orders.status` лишився `VARCHAR` | у старих даних може бути довільний рядок; `ALTER` у STRICT-режимі зупинив би auto-migrate |
+| `orders.status` → ENUM лише в 000022, не в 000018 | у старих даних може бути довільний рядок; 000022 спершу нормалізує значення (невідоме → `rejected`, оригінал в `error_message`), тож `ALTER` не зупиняє auto-migrate |
 | `markets.symbol` = тікер застосунку (`"BTC"`), quote = USDT | усі адаптери нормалізують символ до base-тікера; формат біржі будують адаптери |
 | `legacy_*` колонки в нових таблицях | ідемпотентний backfill; прибираються в кроці d |
 | `futures_positions` не переноситься | у коді немає жодного запису в цю таблицю, це застиглий дубль `open_positions` (фантомні позиції) |
@@ -123,7 +124,14 @@ JSON-формат відповідей збережено: `leverage` лишив
 | `users.id` / `assets.id` → BIGINT | Зроблено як ручний `manual/003`: до `002` на ці id посилаються ще 10 FK legacy-таблиць |
 | `CHECK` на `smart_orders` (`order_id` або `position_id`) | **Свідомо не зроблено**: смарт-ордер прив'язаний до символу і створює ордер лише при спрацюванні — обмеження суперечить моделі й впало б на наявних рядках |
 | Суфікс `-OFFyyyymmdd-n` OKX | Зроблено: `normalizeSymbol` його прибирає; `000021` зливає наявні ринки з базовим (дублікати угод видаляються, коментарі зберігаються) |
-| Документація | Оновлено `docs/architecture.md` (розділ «База даних») і `docs/api-reference.md` (боти, DCA, ордери, credentials, spot-trades) |
+| Документація | Оновлено `docs/architecture.md` (розділ «База даних») і `docs/api-reference.md` (боти, DCA, ордери, credentials, spot-trades); у листопаді 2026 — уся документація (гілка `docs/refresh`) |
+
+## Що далі після злиття
+
+1. Злити PR ланцюжка v4 у `master` по черзі, з merge-комітами.
+2. На проді: бекап → підрахунок дублікатів ключів → `migrate up` → `migrate-data -report` →
+   розбір `_migration_manual_review` → `migrate-data -apply-resolved`.
+3. Лише після перевірки даних — `migrations/manual/001` → `002` → `003` (див. `migrations/manual/README.md`).
 
 ## Перевірка
 
@@ -131,7 +139,7 @@ JSON-формат відповідей збережено: `leverage` лишив
   Інтеграційні тести: `internal/models`, `internal/datamigrate` (повний шлях v3 → v4 → v3), `internal/services` (два ключі однієї біржі).
 - Репетиція міграції на синтетичних даних: up, повторний backfill (0 нових рядків), down на 3 кроки, знову up.
 - Повний стек (`docker compose up --build`) на окремій БД `tradetracker_v4_demo`: `migrate` пройшов
-  000001→000020 з backfill, усі сервіси health = ok. Наскрізна перевірка API: register/login,
+  000001→000020 з backfill (пізніше — до 000022), усі сервіси health = ok. Наскрізна перевірка API: register/login,
   credentials, grid/DCA/smart orders, portfolio/history/futures/orders/analytics, sync,
   видалення ключа з історією (деактивовано). Два ключі Binance без `credential_id` → 422.
   `GET /api/spot-trades` → 500 — баг P-SPOT-LOCALS (виправлено в `fix/v4-known-bugs`).

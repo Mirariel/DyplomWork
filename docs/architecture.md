@@ -117,29 +117,38 @@ TradeTracker Go — мультибіржовий портфельний трек
 
 | Відповідальність | Деталі |
 |---|---|
-| Portfolio | `GET /api/portfolio/{/,history,credentials}`, `POST/DELETE credentials` |
-| Orders | `POST/GET/DELETE /api/orders` |
+| Portfolio | `GET /api/portfolio/{/,history,credentials}`, `POST/DELETE credentials`, коментарі, ціна активу |
+| Orders | `POST/GET/DELETE /api/orders` (`client_order_id` генерується до звернення до біржі) |
 | Smart Orders | `POST/GET/DELETE /api/smart-orders` |
+| Credential groups | `/api/credential-groups` |
 | Grid Bots | `POST/GET/Start/Stop/Delete /api/bots` |
 | DCA Bots | `POST/GET/Start/Stop/Delete /api/dca` |
+| Futures / spot trades | `GET /api/futures/positions`, `GET /api/spot-trades` (читання з БД) |
 | Smart-order scheduler | Кожні 30 с (fallback); миттєво при NATS `market.prices.updated` |
 | Grid-bot scheduler | Кожні 10 с |
 | DCA scheduler | Кожні 5 хв |
-| Snapshot scheduler | Щогодини |
+| Snapshot scheduler | Щогодини (`portfolio-snapshots`) |
+| Metrics scheduler | Кожні 30 с: кількість активних ботів і смарт-ордерів |
 | NATS subscribe | `market.prices.updated` → `smartOrderService.CheckAndTrigger()` |
 
 ---
 
 ### analytics (:8083)
 
-Тільки читання — аналітика по торговій історії.
+Аналітика по торговій історії. Пише лише знімки портфеля.
 
 | Відповідальність | Деталі |
 |---|---|
-| Trade summary | `GET /api/analytics/summary` — winrate, profit_factor, avg_pnl |
+| Trade summary | `GET /api/analytics/summary?from=&to=` — winrate, profit_factor, avg_pnl, total_fees |
 | Coin performance | `GET /api/analytics/coins` |
-| Snapshots | `GET /api/analytics/snapshots`, `POST /api/analytics/snapshot` |
+| Snapshots / chart | `GET /api/analytics/snapshots`, `POST /api/analytics/snapshot`, `GET /api/analytics/chart` (15-хв бакети) |
 | Arbitrage | `GET /api/analytics/arbitrage?min_spread=0.5` |
+| AI-порадник | `POST /api/ai/ask` → Claude API (`ANTHROPIC_API_KEY`), контекст — статистика угод користувача |
+| Snapshot scheduler | Кожну хвилину + одразу при старті (`snapshots`) |
+
+> Знімки портфеля зараз пишуть два планувальники: analytics (щохвилини) і trading (щогодини).
+> Коментар у `cmd/analytics/main.go` каже «кожну годину», а інтервал — 1 хв. Це не виправлено.
+> Треба визначитись, який сервіс володіє знімками.
 
 ---
 
@@ -211,132 +220,103 @@ Downstream сервіси (market-data, trading, analytics) не мають JWT 
 ## Структура директорій
 
 ```
-tradetracker-go/
+DyplomWork/
 │
 ├── cmd/
-│   ├── api-gateway/main.go     — шлюз: JWT, WS, proxy, auth handlers
-│   ├── market-data/main.go     — ціни, синк, NATS publish
-│   ├── trading/main.go         — портфель, ордери, боти, NATS subscribe
-│   ├── analytics/main.go       — аналітика
-│   ├── server/main.go          — монолітна точка входу (legacy, не використовується)
-│   └── migrate/main.go         — CLI для міграцій (up/down/version/force)
+│   ├── api-gateway/main.go     — шлюз: JWT, WS, proxy, auth handlers, NATS active-users
+│   ├── market-data/main.go     — ціни, синк, планувальники prices / sync-live / sync-deep / top-symbols
+│   ├── trading/main.go         — портфель, ордери, боти, NATS subscribe, планувальники ботів
+│   ├── analytics/main.go       — аналітика, знімки портфеля, AI-порадник
+│   ├── migrate/main.go         — CLI міграцій (up / down / version / force); up = 000001–000022 + backfill v4
+│   ├── migrate-data/           — backfill credential_id v4, звіт і застосування ручного розбору
+│   │   └── testdata/legacy_seed.sql — синтетичні дані v3 для репетиції міграції
+│   └── server/main.go          — старий моноліт (legacy, не в Docker, не підтримується)
 │
-├── internal/                   — всі пакети є shared між сервісами
-│   │
-│   ├── config/config.go        — .env → Config struct
-│   │                             (додано: NatsURL, MarketDataURL, TradingURL, AnalyticsURL)
+├── internal/                   — пакети, спільні для всіх сервісів
+│   ├── config/config.go        — .env → Config (БД, JWT, NATS, URL сервісів, інтервали синку)
 │   ├── database/db.go          — sqlx connect, pool max 25
-│   │
+│   ├── datamigrate/            — Go-backfill v3 → v4 і `_migration_manual_review`
 │   ├── middleware/
 │   │   ├── auth.go             — JWTAuth(): Bearer + cookie; GetUserID()
 │   │   └── internal.go         — InternalAuth(): X-Internal-User-ID → Locals
+│   ├── nats/bus.go             — Bus (Connect / Publish / Subscribe), теми і типи повідомлень
 │   │
-│   ├── nats/
-│   │   └── bus.go              — Bus wrapper (Connect, Publish, Subscribe, Close)
-│   │                             + SubjPricesUpdated const + PricesMsg type
+│   ├── models/                 — структури + репозиторії
+│   │   ├── types.go            — Leverage / NullLeverage ("10x" у JSON, DECIMAL у БД), MarginMode, PositionStatus, PosSide
+│   │   ├── user.go             — User + UserRepository
+│   │   ├── portfolio.go        — ApiCredential, BalanceView, OpenPositionView, ClosedPositionView + PortfolioRepository
+│   │   ├── market.go           — Asset, Market + GetOrCreateAsset / GetOrCreateMarket
+│   │   ├── trade.go            — Trade, SpotTradeView + TradeRepository
+│   │   ├── order.go            — Order + OrderRepository (credential_id, client_order_id, bot_id)
+│   │   ├── smart_order.go      — SmartOrder + SmartOrderRepository
+│   │   ├── credential_group.go — групи ключів + учасники
+│   │   ├── bot.go / dca_bot.go — grid- і DCA-боти (таблиця bots + конфіги)
+│   │   ├── snapshot.go         — PortfolioSnapshot, ChartPoint + SnapshotRepository
+│   │   └── *_test.go           — інтеграційні тести (потрібна MySQL)
 │   │
-│   ├── models/                 — структури + репозиторії (shared між усіма сервісами)
-│   │   ├── user.go             — User + UserRepository (Create, Find, UpdateProfile, UpdatePassword)
-│   │   ├── portfolio.go        — Asset, Position, History, ExternalApiCredential (label, api_key_hint), PortfolioRepository
-│   │   ├── order.go            — Order + OrderRepository (credential_id, leverage)
-│   │   ├── smart_order.go      — SmartOrder + SmartOrderRepository (credential_id, leverage)
-│   │   ├── credential_group.go — CredentialGroup + CredentialGroupMember + CredentialGroupRepository
-│   │   ├── bot.go              — Bot + BotGrid + BotRepository
-│   │   ├── snapshot.go         — PortfolioSnapshot + SnapshotRepository
-│   │   ├── dca_bot.go          — DCABot + DCABotRepository
-│   │   └── *_test.go           — 33 інтеграційні тести
-│   │
-│   ├── handlers/               — HTTP handlers (Transport Layer, shared)
-│   │   ├── auth.go             — Register/Login/Logout/Me/UpdateProfile/ChangePassword
-│   │   ├── portfolio.go        — CRUD credentials (label, api_key_hint), comments, asset price
-│   │   ├── sync.go             — full/positions/history/prices
-│   │   ├── order.go            — PlaceOrder/CancelOrder/GetOrder/List (credential_id, amount_pct)
-│   │   ├── smart_order.go      — Create/List/Get/Cancel (credential_id)
-│   │   ├── credential_group.go — Create/List/Delete groups + SetMembers
-│   │   ├── bot.go              — Create/List/Get/Start/Stop/Delete
-│   │   ├── analytics.go        — Summary/Coins/Snapshots/Arbitrage/Chart
-│   │   ├── dca.go              — Create/List/Get/Start/Stop/Delete
-│   │   ├── futures.go          — GetPositions (з БД, фільтр по exchange)
-│   │   ├── spot_trades.go      — GetTrades (з БД, фільтр по exchange)
-│   │   └── ai.go               — AskAI (проксі до Claude API)
+│   ├── handlers/               — HTTP handlers
+│   │   ├── auth.go             — Register / Login / Logout / Me / UpdateProfile / ChangePassword
+│   │   ├── portfolio.go        — портфель, історія, ключі, коментарі, ціна активу
+│   │   ├── sync.go             — full / positions / history / prices
+│   │   ├── order.go, smart_order.go, credential_group.go
+│   │   ├── bot.go, dca.go      — боти (credential_id; 422, якщо ключів біржі кілька і його не передано)
+│   │   ├── analytics.go        — Summary / Coins / Snapshots / Chart / Arbitrage
+│   │   ├── futures.go, spot_trades.go — читання з БД
+│   │   └── ai.go               — POST /api/ai/ask → Claude API
 │   │
 │   ├── services/
-│   │   ├── creds.go            — GetUserCreds() shared helper
-│   │   ├── encryption.go       — AES-256-GCM encrypt/decrypt
-│   │   ├── sync_service.go     — паралельний синк + SyncAllUsers()
-│   │   ├── sync_repository.go  — SQL для синку
-│   │   ├── price_service.go    — UpdateAllAssets() + GetLivePrices() через PriceStorer
-│   │   ├── smart_order_service.go — CheckAndTrigger: SL/TP/Trailing
-│   │   ├── bot_service.go      — Start/Stop/CheckBots
-│   │   ├── analytics_service.go — Snapshot/TradeSummary/CoinPerf/Arbitrage
-│   │   ├── dca_service.go      — Start/Stop/CheckAndBuy
-│   │   └── exchange/           — 6 бірж: Binance, OKX, Bybit, Gate, Kraken, KuCoin
-│   │       ├── interface.go    — Exchange interface: GetBalances/Positions/Prices
-│   │       ├── margin.go       — InitialMargin(notional, leverage) shared helper
-│   │       ├── trader.go       — Trader interface: PlaceOrder/Cancel/Status
-│   │       ├── registry.go     — map[name]Exchange
-│   │       ├── binance.go + binance_trade.go
-│   │       ├── okx.go + okx_trade.go
-│   │       ├── bybit.go + bybit_trade.go
-│   │       └── gate.go / kraken.go / kucoin.go
+│   │   ├── creds.go            — розшифрування ключа акаунта (GetAccountCreds)
+│   │   ├── encryption.go       — AES-256-GCM
+│   │   ├── client_order_id.go  — NewClientOrderID() до звернення до біржі
+│   │   ├── tracked_order.go    — ордери ботів: рядок orders → біржа → статус
+│   │   ├── sync_service.go     — синк per credential_id (goroutine на ключ), імпорт архіву OKX
+│   │   ├── sync_repository.go  — SQL синку: upsert, очищення лише після успішного fetch
+│   │   ├── price_service.go    — ціни бірж → Redis і markets.current_price
+│   │   ├── smart_order_service.go — CheckAndTrigger: SL / TP / trailing
+│   │   ├── bot_service.go, dca_service.go — grid- і DCA-боти
+│   │   ├── analytics_service.go — знімки, статистика угод, монети, арбітраж
+│   │   ├── top_symbols_service.go — топ-20 символів за обсягом (Binance 24h, Redis 1 год)
+│   │   └── exchange/           — адаптери 6 бірж (див. docs/exchange-adapters.md)
+│   │       ├── interface.go    — Exchange, SpotTrader, HistoryLookback; Balance / Position / ClosedTrade / SpotTrade
+│   │       ├── trader.go       — Trader: PlaceOrder / Cancel / Status; PlaceOrderRequest (ClientOrderID, QuoteAmount)
+│   │       ├── margin.go       — InitialMargin(notional, leverage)
+│   │       ├── helpers.go      — підписи HMAC, normalizeSymbol (зокрема суфікс -OFF OKX)
+│   │       ├── registry.go, client.go, parse.go
+│   │       ├── binance*.go, okx*.go, bybit*.go — читання + торгівля
+│   │       ├── okx_orders_history.go — ClosedOrdersImporter (orders-history-archive)
+│   │       └── gate.go / kraken.go / kucoin.go — лише читання
 │   │
-│   ├── cache/
-│   │   ├── cache.go            — PriceStorer interface
-│   │   ├── memory.go           — in-memory (TTL 30 s, sync.RWMutex)
-│   │   └── redis.go            — Redis (shared між api-gateway і market-data)
-│   │
-│   ├── scheduler/
-│   │   └── scheduler.go        — background jobs з context.Context cancellation
-│   │
-│   ├── metrics/
-│   │   └── metrics.go          — HTTP counter/histogram, WS/bots/smart-orders gauges
-│   │
-│   ├── notify/
-│   │   └── telegram.go         — Telegram Bot API (no-op без токена)
-│   │
-│   ├── validator/
-│   │   └── validator.go        — Validate() helper
-│   │
-│   └── ws/
-│       ├── hub.go              — реєстр WS-з'єднань (sync.RWMutex)
-│       ├── client.go           — ReadPump + WritePump goroutines
-│       ├── server.go           — broadcast loop (2 s): positions + prices + top_symbols
-│       └── handler.go          — Fiber WS upgrade
+│   ├── cache/                  — PriceStorer: memory (TTL 30 с) або Redis
+│   ├── scheduler/scheduler.go  — фонові задачі з context і метриками
+│   ├── metrics/metrics.go      — HTTP, WS, боти, смарт-ордери, sync_exchange_errors_total
+│   ├── notify/telegram.go      — Telegram Bot API (no-op без токена)
+│   ├── validator/validator.go
+│   └── ws/                     — hub, client (Read/WritePump), server (broadcast 2 с), handler
 │
-├── migrations/                 — SQL файли 000001–000017
+├── migrations/                 — 000001–000017 (v3), 000018–000022 (v4)
+│   └── manual/                 — 001–003, лише вручну (див. README.md там)
 │
 ├── frontend/
 │   ├── Dockerfile              — node:20-alpine → nginx:1.27-alpine
-│   ├── nginx.conf              — SPA routing, /api+/ws+/health proxy → api-gateway:8080, resolver directive
-│   ├── vitest.config.ts        — vitest unit test configuration
+│   ├── nginx.conf              — SPA, проксі /api /ws /health → api-gateway:8080, no-store для index.html
 │   └── src/
-│       ├── App.tsx             — React.lazy (10 сторінок) + Suspense
-│       ├── api.ts              — 45+ типізованих API функцій
-│       ├── ws.ts               — useWebSocket hook (auto-reconnect 3 s)
-│       ├── context/AuthContext.tsx — user, token, login/logout/updateUser
-│       ├── lib/
-│       │   ├── format.ts       — fmt$, fmtPct, calcRoi, calcRR helpers
-│       │   ├── side.ts         — isLong() normalizer
-│       │   └── useAppliedFilter.ts — draft/applied date filter hook
-│       ├── components/
-│       │   ├── Layout.tsx      — sidebar (9 nav items, Smart Orders removed)
-│       │   ├── PositionsTable.tsx — shared positions table (Dashboard, Futures, Portfolio)
-│       │   ├── StatsPanel.tsx  — trade statistics sidebar panel
-│       │   └── SymbolPanel.tsx — candlestick chart + symbol search + favorites
-│       ├── orders/             — unified order system (types, schemas, adapters, components, tests)
-│       └── pages/              — Login, Register, Dashboard, Portfolio, Orders (unified),
-│                                  GridBots, DCABots, Analytics, Settings,
-│                                  FuturesPositions
+│       ├── App.tsx             — React.lazy (10 сторінок) + route guards
+│       ├── api.ts              — типізований API-клієнт
+│       ├── ws.ts               — useWebSocket (auto-reconnect 3 с, подія synced → invalidate)
+│       ├── context/AuthContext.tsx
+│       ├── lib/                — format.ts (fmt$, calcRoi, calcRR), side.ts, useAppliedFilter.ts, pagination.ts
+│       ├── components/         — Layout, PositionsTable, StatsPanel, SymbolPanel, PriceChart, CoinModal,
+│       │                         AccountSelect (вибір акаунта), ExchangeSelector, AiAdvisor, Pagination
+│       ├── orders/             — єдина форма ордерів: types, zod-схеми, OKX-адаптер, компоненти, тести
+│       └── pages/              — Login, Register, Dashboard, Portfolio, FuturesPositions, Orders,
+│                                 GridBots, DCABots, Analytics, Settings
 │
-├── monitoring/
-│   ├── prometheus.yml          — 4 scrape targets (api-gateway, market-data, trading, analytics)
-│   └── grafana/
-│       ├── provisioning/       — auto-provisioning datasource + dashboard
-│       └── dashboards/tradetracker.json  — 10 panels: HTTP rate, latency, WS clients, bots
-│
-├── Dockerfile                  — один image, 5 бінарників (api-gateway, market-data, trading, analytics, migrate)
-└── docker-compose.yml          — 11 сервісів: db, redis, nats, migrate, 4×Go, frontend, prometheus, grafana
+├── monitoring/                 — prometheus.yml (4 цілі), Grafana provisioning + дашборд
+├── Dockerfile                  — golang:1.26-alpine → alpine:3.20, усі бінарники в одному образі
+└── docker-compose.yml          — 11 сервісів: db, redis, nats, migrate, 4 × Go, frontend, prometheus, grafana
 ```
+
+> `Pagination` і `lib/pagination.ts` з'являються після злиття гілки `feat/history-page-jump`.
 
 ---
 
@@ -358,7 +338,7 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 
 Бізнес-логіка. Незалежна від HTTP.
 
-- **SyncService** — паралельний синк: goroutine на кожну біржу + WaitGroup
+- **SyncService** — паралельний синк: goroutine на кожен ключ (`credential_id`) + WaitGroup
 - **PriceService** — ціни через `PriceStorer` (memory або Redis)
 - **SmartOrderService** — CheckAndTrigger: SL/TP/TrailingStop
 - **BotService** — Grid bot: Start/Stop/CheckBots
@@ -367,10 +347,12 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 
 ### 3. Exchange Adapters (services/exchange/)
 
-Три інтерфейси:
+Базовий інтерфейс і опціональні (перевіряються type assertion):
 - **Exchange** — читання: `GetBalances`, `GetOpenPositions`, `GetClosedTrades`, `GetPrices`
-- **SpotTrader** (опціональний) — `GetRecentTrades(startMs, endMs)` — спот-угоди; реалізовано Binance, OKX, Bybit
-- **Trader** (опціональний) — `PlaceOrder`, `CancelOrder`, `GetOrderStatus`
+- **SpotTrader** — `GetRecentTrades(startMs, endMs)` — спот-угоди; Binance, OKX, Bybit
+- **Trader** — `PlaceOrder`, `CancelOrder`, `GetOrderStatus`; Binance, OKX, Bybit
+- **HistoryLookback** — глибина історії при повному синку (OKX — 2 роки, решта — 90 днів)
+- **ClosedOrdersImporter** — старіші закриті угоди з архіву ордерів (OKX)
 
 ```go
 trader, ok := ex.(exchange.Trader)  // type assertion
@@ -459,7 +441,7 @@ Grid- і DCA-боти розміщують ордери так само, як р
 
 | Компонент | Паттерн |
 |---|---|
-| Exchange sync | goroutine per exchange + `sync.WaitGroup` |
+| Exchange sync | goroutine на ключ біржі + `sync.WaitGroup`; очищення застарілих рядків — лише після успішного fetch (P-041) |
 | WS клієнт | 2 goroutines: ReadPump + WritePump |
 | Scheduler jobs | goroutine per job, зупинка через `context.Done()` |
 | WS Hub | `sync.RWMutex` для реєстру клієнтів |
