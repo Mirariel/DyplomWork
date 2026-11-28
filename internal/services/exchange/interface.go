@@ -1,6 +1,9 @@
 package exchange
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
 
 // ErrNoCredentials повертається коли не знайдено активних credentials для біржі.
 var ErrNoCredentials = errors.New("no active credentials found for exchange")
@@ -80,4 +83,24 @@ type Exchange interface {
 	GetOpenPositions(creds Credentials) ([]Position, error)
 	GetClosedTrades(creds Credentials, startMs, endMs int64) ([]ClosedTrade, error)
 	GetPrices(symbols []string) (map[string]float64, error)
+}
+
+// DefaultHistoryLookback — глибина історії закритих угод при повному синку
+// для бірж без власного HistoryLookback.
+const DefaultHistoryLookback = 90 * 24 * time.Hour
+
+// HistoryLookback — опційний інтерфейс: наскільки далеко в минуле біржа
+// здатна віддати закриті угоди (GetClosedTrades) при повному синку.
+// Реалізують лише адаптери, що коректно пагінують довгі діапазони.
+type HistoryLookback interface {
+	HistoryLookback() time.Duration
+}
+
+// HistoryStartMs — початок вікна закритих угод для повного синку.
+func HistoryStartMs(ex Exchange, now time.Time) int64 {
+	lb := DefaultHistoryLookback
+	if h, ok := ex.(HistoryLookback); ok && h.HistoryLookback() > 0 {
+		lb = h.HistoryLookback()
+	}
+	return now.Add(-lb).UnixMilli()
 }

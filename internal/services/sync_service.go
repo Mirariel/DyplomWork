@@ -28,6 +28,11 @@ type SyncService struct {
 	// 429 cooldown: exchange → time when cooldown expires
 	cooldownMu sync.RWMutex
 	cooldownAt map[string]time.Time
+
+	// Імпорт старої історії з ордерів (ClosedOrdersImporter) — раз на запуск
+	// сервісу для кожного ключа (credential_id), а не на кожен синк.
+	orderImportMu   sync.Mutex
+	orderImportDone map[int64]bool
 }
 
 // cooldownDuration — скільки чекати після 429 перед наступною спробою
@@ -42,7 +47,55 @@ func NewSyncService(db *sqlx.DB, enc *EncryptionService, logger *slog.Logger) *S
 		tradeRepo:  models.NewTradeRepository(db),
 		logger:     logger,
 		cooldownAt: make(map[string]time.Time),
+
+		orderImportDone: make(map[int64]bool),
 	}
+}
+
+// claimOrderImport — true, якщо імпорт з ордерів для ключа ще не запускався.
+func (s *SyncService) claimOrderImport(credID int64) bool {
+	s.orderImportMu.Lock()
+	defer s.orderImportMu.Unlock()
+	if s.orderImportDone[credID] {
+		return false
+	}
+	s.orderImportDone[credID] = true
+	return true
+}
+
+// releaseOrderImport — дозволити повторну спробу на наступному синку.
+func (s *SyncService) releaseOrderImport(credID int64) {
+	s.orderImportMu.Lock()
+	defer s.orderImportMu.Unlock()
+	delete(s.orderImportDone, credID)
+}
+
+// importHistoryFromOrders дотягує закриті угоди, старші за найстарішу, що вже
+// є в БД, з історії ордерів біржі (OKX: orders-history-archive ~1 рік проти
+// ~7 місяців positions-history). Межа — найстаріша збережена угода, тож
+// період, покритий GetClosedTrades, не дублюється. Повторні запуски
+// ідемпотентні (unique key історії).
+func (s *SyncService) importHistoryFromOrders(userID int64, c credWithKeys, ex exchange.Exchange, startMs int64) {
+	imp, ok := ex.(exchange.ClosedOrdersImporter)
+	if !ok || !s.claimOrderImport(c.cred.ID) {
+		return
+	}
+	cutoffMs, err := s.repo.oldestClosedMs(c.cred.ID)
+	if err != nil || cutoffMs == 0 {
+		// ще немає жодної закритої угоди — нема від чого відштовхуватись, спробуємо пізніше
+		s.releaseOrderImport(c.cred.ID)
+		return
+	}
+	trades, err := imp.GetClosedTradesFromOrders(c.creds, startMs, cutoffMs-1)
+	if err != nil {
+		s.releaseOrderImport(c.cred.ID)
+		s.logSyncError(err, c.cred.Exchange, "orders_history_import", userID)
+		return
+	}
+	s.processHistory(c, trades)
+	s.logger.Info("sync: history imported from orders",
+		"user_id", userID, "credential_id", c.cred.ID, "exchange", c.cred.Exchange, "count", len(trades),
+		"before", time.UnixMilli(cutoffMs).UTC().Format(time.RFC3339))
 }
 
 // isOnCooldown повертає true якщо біржа в стані cooldown після 429.
@@ -278,6 +331,9 @@ func (s *SyncService) syncExchangeFull(userID int64, c credWithKeys, syncStart t
 
 	now := time.Now()
 	startMs := now.Add(-90 * 24 * time.Hour).UnixMilli()
+	// Закриті угоди: глибина залежить від біржі (OKX пагінує всю доступну
+	// історію; решта бірж — 90 днів, як і раніше).
+	historyStartMs := exchange.HistoryStartMs(ex, now)
 
 	// Всі 4 операції послідовно в межах одного акаунту (API rate limits)
 	balancesOk := false
@@ -298,9 +354,11 @@ func (s *SyncService) syncExchangeFull(userID int64, c credWithKeys, syncStart t
 		s.logSyncError(err, c.cred.Exchange, "positions", userID)
 	}
 
-	if trades, err := ex.GetClosedTrades(c.creds, startMs, now.UnixMilli()); err == nil {
+	if trades, err := ex.GetClosedTrades(c.creds, historyStartMs, now.UnixMilli()); err == nil {
 		s.processHistory(c, trades)
 		s.logger.Info("sync: history ok", "user_id", userID, "credential_id", c.cred.ID, "exchange", c.cred.Exchange, "count", len(trades))
+		// Старіша історія — з архіву ордерів (лише після успішного GetClosedTrades)
+		s.importHistoryFromOrders(userID, c, ex, historyStartMs)
 	} else {
 		s.logSyncError(err, c.cred.Exchange, "closed_trades", userID)
 	}

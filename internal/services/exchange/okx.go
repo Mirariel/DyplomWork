@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -290,38 +291,114 @@ func (o *OKX) GetOpenPositions(creds Credentials) ([]Position, error) {
 
 // --- Closed Trades ---
 
-func (o *OKX) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]ClosedTrade, error) {
-	type posHistItem struct {
-		InstId        string `json:"instId"`
-		PosSide       string `json:"posSide"`
-		MgnMode       string `json:"mgnMode"`
-		CloseTotalPos string `json:"closeTotalPos"`
-		OpenAvgPx     string `json:"openAvgPx"`
-		CloseAvgPx    string `json:"closeAvgPx"`
-		RealizedPnl   string `json:"realizedPnl"`
-		Fee           string `json:"fee"`
-		CTime         string `json:"cTime"`
-		UTime         string `json:"uTime"`
-		Lever         string `json:"lever"`
-		NotionalUsd   string `json:"notionalUsd"`
-	}
-	var resp struct {
-		Code string        `json:"code"`
-		Data []posHistItem `json:"data"`
-	}
+// okxPosHistItem — один запис /api/v5/account/positions-history.
+type okxPosHistItem struct {
+	PosId         string `json:"posId"`
+	InstId        string `json:"instId"`
+	PosSide       string `json:"posSide"`
+	MgnMode       string `json:"mgnMode"`
+	CloseTotalPos string `json:"closeTotalPos"`
+	OpenAvgPx     string `json:"openAvgPx"`
+	CloseAvgPx    string `json:"closeAvgPx"`
+	RealizedPnl   string `json:"realizedPnl"`
+	Fee           string `json:"fee"`
+	CTime         string `json:"cTime"`
+	UTime         string `json:"uTime"`
+	Lever         string `json:"lever"`
+	NotionalUsd   string `json:"notionalUsd"`
+}
 
-	if err := o.get("/api/v5/account/positions-history", map[string]string{"limit": "100"}, creds, &resp); err != nil {
-		return nil, fmt.Errorf("okx history: %w", err)
+const (
+	// okxHistoryPageLimit — максимум записів на сторінку positions-history (ліміт OKX).
+	okxHistoryPageLimit = 100
+	// okxHistoryMaxPages — запобіжник від нескінченного циклу (5000 позицій).
+	okxHistoryMaxPages = 50
+	// okxHistoryPagePause — пауза між сторінками (ліміт OKX: 10 запитів / 2 с).
+	okxHistoryPagePause = 250 * time.Millisecond
+)
+
+// okxHistoryPageFetcher повертає одну сторінку positions-history:
+// after = "" — найновіші записи; інакше записи з uTime < after (мс).
+type okxHistoryPageFetcher func(after string) (code string, items []okxPosHistItem, err error)
+
+// paginatePositionsHistory збирає positions-history посторінково (від
+// найновіших до старіших), доки сторінка не неповна або доки не вийшли за
+// startMs. OKX повертає максимум 100 записів за запит — раніше брався лише
+// перший запит, і все, що старше сотої закритої позиції, губилось.
+//
+// Курсор: after = (найменший uTime сторінки) + 1, щоб не загубити записи з
+// однаковим uTime на межі сторінок; повтори відкидаються за posId+uTime.
+// Помилка першої сторінки повертається; помилка наступних — збір зупиняється
+// і повертається вже отримане (синк ідемпотентний, наступний прогін дотягне решту).
+func paginatePositionsHistory(fetch okxHistoryPageFetcher, startMs int64, pause time.Duration) ([]okxPosHistItem, error) {
+	var all []okxPosHistItem
+	seen := make(map[string]bool)
+	after := ""
+
+	for page := 0; page < okxHistoryMaxPages; page++ {
+		if page > 0 && pause > 0 {
+			time.Sleep(pause)
+		}
+		code, items, err := fetch(after)
+		if err != nil {
+			if page == 0 {
+				return nil, err
+			}
+			return all, nil
+		}
+		if code != "0" {
+			break
+		}
+
+		added := 0
+		oldest := int64(math.MaxInt64)
+		for _, it := range items {
+			if ut := parseInt64(it.UTime); ut > 0 && ut < oldest {
+				oldest = ut
+			}
+			key := it.PosId + "|" + it.UTime
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			all = append(all, it)
+			added++
+		}
+
+		// Кінець історії, вийшли за вікно синку, або сторінка без нових записів
+		// (захист від зациклення, якщо >100 записів мають однаковий uTime).
+		if len(items) < okxHistoryPageLimit || added == 0 || oldest == math.MaxInt64 || oldest < startMs {
+			break
+		}
+		after = strconv.FormatInt(oldest+1, 10)
 	}
-	if resp.Code != "0" {
-		return nil, nil
+	return all, nil
+}
+
+func (o *OKX) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]ClosedTrade, error) {
+	items, err := paginatePositionsHistory(func(after string) (string, []okxPosHistItem, error) {
+		var resp struct {
+			Code string           `json:"code"`
+			Data []okxPosHistItem `json:"data"`
+		}
+		params := map[string]string{"limit": strconv.Itoa(okxHistoryPageLimit)}
+		if after != "" {
+			params["after"] = after
+		}
+		if err := o.get("/api/v5/account/positions-history", params, creds, &resp); err != nil {
+			return "", nil, err
+		}
+		return resp.Code, resp.Data, nil
+	}, startMs, okxHistoryPagePause)
+	if err != nil {
+		return nil, fmt.Errorf("okx history: %w", err)
 	}
 
 	// For items where OKX returned lever="0" (common for cross-margin history),
 	// fall back to fetching the current leverage setting per instrument.
 	type instMgn struct{ instId, mgnMode string }
 	needsLever := map[instMgn]bool{}
-	for _, item := range resp.Data {
+	for _, item := range items {
 		if parseFloat(item.Lever) == 0 && item.InstId != "" {
 			mgnMode := item.MgnMode
 			if mgnMode == "" {
@@ -352,7 +429,7 @@ func (o *OKX) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]Closed
 	// Batch fetch ctVal (contract size) — uses in-memory cache (24h TTL).
 	// OKX qty in positions-history is in contracts, not in the underlying asset.
 	var allInstIds []string
-	for _, item := range resp.Data {
+	for _, item := range items {
 		if item.InstId != "" {
 			allInstIds = append(allInstIds, item.InstId)
 		}
@@ -360,7 +437,7 @@ func (o *OKX) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]Closed
 	ctValByInst := o.ctValFor(allInstIds)
 
 	var result []ClosedTrade
-	for _, item := range resp.Data {
+	for _, item := range items {
 		side := strings.ToUpper(item.PosSide)
 		qty := parseFloat(item.CloseTotalPos)
 		if side == "NET" {
@@ -514,3 +591,11 @@ func (o *OKX) GetRecentTrades(creds Credentials, startMs, endMs int64) ([]SpotTr
 	}
 	return result, nil
 }
+
+// okxHistoryLookback — positions-history OKX фактично віддає більше ніж
+// 3 місяці (на реальному акаунті — 7+ місяців); пагінація зупиняється, коли
+// записи закінчуються, тож велика глибина не коштує зайвих запитів.
+const okxHistoryLookback = 2 * 365 * 24 * time.Hour
+
+// HistoryLookback — див. exchange.HistoryLookback.
+func (o *OKX) HistoryLookback() time.Duration { return okxHistoryLookback }
