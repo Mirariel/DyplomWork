@@ -115,7 +115,7 @@ export function OrderForm({ symbol, onSymbolChange: _onSymbolChange }: Props) {
           symbol,
           side: data.side as string,
           category: (data.category as string) ?? 'futures',
-          order_type: orderType === 'tpsl' ? 'take_profit' : orderType === 'trailing_stop' ? 'trailing_stop' : 'stop_loss',
+          type: orderType === 'tpsl' ? 'take_profit' : orderType === 'trailing_stop' ? 'trailing_stop' : 'stop_loss',
           quantity: (data as { sz?: number }).sz ?? 0,
           ...(orderType === 'trailing_stop' && 'callbackRatio' in data
             ? { callback_rate: (data as { callbackRatio?: number }).callbackRatio }
