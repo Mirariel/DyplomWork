@@ -57,6 +57,11 @@ type PlaceOrderRequest struct {
 	Price    float64       // ціна для limit ордеру; 0 для market
 	Leverage int           // плече для futures; 0 = не змінювати
 
+	// QuoteAmount — лише spot market buy: купити на цю суму в USDT (Quantity
+	// ігнорується). Біржа сама рахує кількість і округлює її до кроку лоту.
+	// Binance: quoteOrderQty, OKX: tgtCcy=quote_ccy, Bybit: marketUnit=quoteCoin.
+	QuoteAmount float64
+
 	// ClientOrderID — ідемпотентний ID, згенерований бекендом ДО виклику біржі
 	// (orders.client_order_id). Біржа відхиляє дублікат з тим самим ID, тож
 	// ретрай після мережевого таймауту не створить другий ордер.
@@ -97,4 +102,9 @@ type Trader interface {
 
 	// GetOrderStatus повертає поточний стан ордеру.
 	GetOrderStatus(creds Credentials, req CancelOrderRequest) (PlacedOrder, error)
+}
+
+// IsQuoteBuy — чи купувати за сумою в quote (USDT): spot market buy з QuoteAmount > 0.
+func (r PlaceOrderRequest) IsQuoteBuy() bool {
+	return r.QuoteAmount > 0 && r.Type == OrderTypeMarket && r.Side == OrderSideBuy && r.Category != OrderCategoryFutures
 }

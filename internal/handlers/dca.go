@@ -7,6 +7,7 @@ import (
 	"github.com/okochadmytro/tradetracker/internal/middleware"
 	"github.com/okochadmytro/tradetracker/internal/models"
 	"github.com/okochadmytro/tradetracker/internal/services"
+	"github.com/okochadmytro/tradetracker/internal/services/exchange"
 	"github.com/okochadmytro/tradetracker/internal/validator"
 )
 
@@ -46,6 +47,8 @@ func (h *DCAHandler) Create(c *fiber.Ctx) error {
 	if err := validator.Validate(&req); err != nil {
 		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{"error": err.Error()})
 	}
+	// markets.symbol і біржові адаптери працюють з базовим тікером: "BTCUSDT" → "BTC"
+	req.Symbol = exchange.BaseSymbol(req.Symbol)
 
 	credID, err := h.dcaBots.ResolveCredential(userID, req.Exchange, req.CredentialID)
 	if err != nil {

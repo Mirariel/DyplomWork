@@ -143,6 +143,9 @@ func (s *DCAService) executeBuy(bot models.DCABot) {
 			Type:     exchange.OrderTypeMarket,
 			Category: exchange.OrderCategory(bot.Category),
 			Quantity: qty,
+			// spot: біржа купує рівно на amount_usd і сама округлює кількість
+			// до кроку лоту; qty — оцінка для orders і для futures
+			QuoteAmount: bot.AmountUSD,
 		})
 	if err != nil {
 		s.logger.Error("dca: place order failed",

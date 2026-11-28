@@ -7,6 +7,7 @@ import (
 	"github.com/okochadmytro/tradetracker/internal/middleware"
 	"github.com/okochadmytro/tradetracker/internal/models"
 	"github.com/okochadmytro/tradetracker/internal/services"
+	"github.com/okochadmytro/tradetracker/internal/services/exchange"
 	"github.com/okochadmytro/tradetracker/internal/validator"
 )
 
@@ -55,6 +56,8 @@ func (h *BotHandler) Create(c *fiber.Ctx) error {
 	if err := validator.Validate(&req); err != nil {
 		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{"error": err.Error()})
 	}
+	// markets.symbol і біржові адаптери працюють з базовим тікером: "BTCUSDT" → "BTC"
+	req.Symbol = exchange.BaseSymbol(req.Symbol)
 	if req.PriceLow >= req.PriceHigh {
 		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{
 			"error": "price_low must be less than price_high",

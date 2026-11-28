@@ -367,6 +367,7 @@ Prometheus метрики (text/plain format).
 |---|---|
 | credential_id | Акаунт біржі з `/api/portfolio/credentials`. Обов'язкове, якщо на біржі кілька активних ключів (інакше **422** `credential_id is required`) |
 | exchange | binance, okx, bybit |
+| symbol | Базовий тікер (`BTC`); `BTCUSDT` / `BTC-USDT` зводяться до `BTC` |
 | price_low / price_high | Діапазон цін сітки |
 | grids | Кількість рівнів сітки (2–100) |
 | qty_per_grid | Кількість монети на один рівень |
@@ -423,7 +424,7 @@ Dollar-Cost Averaging: автоматична купівля активу за �
 | Поле | Опис |
 |---|---|
 | credential_id | Як у grid-ботів: обов'язкове, якщо на біржі кілька ключів |
-| amount_usd | Сума в USDT на одну покупку |
+| amount_usd | Сума в USDT на одну покупку. Для spot — ринкова купівля **на цю суму** (Binance `quoteOrderQty`, OKX `tgtCcy=quote_ccy`, Bybit `marketUnit=quoteCoin`): біржа сама рахує кількість і округлює її до лоту |
 | interval_hours | Інтервал між покупками (1–8760 год) |
 
 **Відповідь 201:** об'єкт DCA бота зі статусом `stopped`.
