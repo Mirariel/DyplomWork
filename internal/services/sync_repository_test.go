@@ -196,8 +196,8 @@ func TestSyncRepository_TwoKeysSameExchange(t *testing.T) {
 		t.Errorf("closed: count=%d lev=%v fee=%v margin=%v, want 1/10/0.5/10", n, lev, fee, margin)
 	}
 
-	// 1:1 з v3 (P-SYNC-LEV у звіті): невідоме плече (0) береться з відкритої
-	// позиції того ж символу (BTC на акаунті A — 5x) і перезаписує збережене.
+	// Невідоме плече (0) береться з відкритої позиції того ж акаунту і ринку
+	// (BTC на акаунті A — 5x).
 	hb := historyRow{CredentialID: credA, MarketID: fut, Symbol: "BTC", Side: "LONG", Leverage: 0,
 		MarginMode: models.MarginCross, EntryPrice: 100, ExitPrice: 90, Quantity: 1, RealizedPnl: -10,
 		MaxSize: 100, ClosedAt: "2026-10-02 10:00:00"}
@@ -241,5 +241,82 @@ func TestSyncRepository_TwoKeysSameExchange(t *testing.T) {
 
 	if err := repo.updateSyncStatus(credA, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// P-SYNC-LEV: невідоме плече закритої угоди береться лише з відкритої позиції
+// того ж акаунту і ринку, а не з будь-якої біржі користувача з тим символом.
+// P-SYNC-MARGIN: маржа відкритої позиції, що закрилась, переходить у
+// найновіший закритий запис з margin = 0 (у v3 SQL падав з 1064).
+func TestSyncRepository_LeverageAndMarginTransfer(t *testing.T) {
+	repo, db := newSyncTestRepo(t)
+
+	user := mustExec(t, db, `INSERT INTO users (username, email, password) VALUES ('u','u@t','x')`)
+	bin := mustExec(t, db, `INSERT INTO api_credentials (user_id, exchange, label, api_key_hint, api_key_encrypted, api_secret_encrypted) VALUES (?, 'binance', 'b', '', 'e', 'e')`, user)
+	okx := mustExec(t, db, `INSERT INTO api_credentials (user_id, exchange, label, api_key_hint, api_key_encrypted, api_secret_encrypted) VALUES (?, 'okx', 'o', '', 'e', 'e')`, user)
+
+	binFut, err := repo.getOrCreateMarket("binance", "BTC", "futures")
+	if err != nil {
+		t.Fatal(err)
+	}
+	okxFut, err := repo.getOrCreateMarket("okx", "BTC", "futures")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Відкрита BTC 20x на Binance — не має впливати на закриту угоду OKX
+	if err := repo.upsertPosition(positionRow{CredentialID: bin, MarketID: binFut, Side: "LONG",
+		MarginMode: models.MarginCross, EntryPrice: 100, Quantity: 1, Leverage: 20, Margin: 5}); err != nil {
+		t.Fatal(err)
+	}
+	h := historyRow{CredentialID: okx, MarketID: okxFut, Symbol: "BTC", Side: "LONG", Leverage: 0,
+		MarginMode: models.MarginCross, EntryPrice: 100, ExitPrice: 110, Quantity: 1, RealizedPnl: 10,
+		MaxSize: 100, ClosedAt: "2026-10-01 10:00:00"}
+	if err := repo.insertHistory(h); err != nil {
+		t.Fatal(err)
+	}
+	var lev, margin float64
+	_ = db.QueryRow(`SELECT leverage, margin FROM positions WHERE status='closed' AND credential_id=?`, okx).Scan(&lev, &margin)
+	if lev != 0 || margin != 0 {
+		t.Errorf("OKX closed trade took leverage from Binance: lev=%v margin=%v, want 0/0", lev, margin)
+	}
+
+	// Відкрита позиція OKX тієї ж сторони, маржа 25; дві закриті угоди з margin=0
+	if err := repo.upsertPosition(positionRow{CredentialID: okx, MarketID: okxFut, Side: "LONG",
+		MarginMode: models.MarginCross, EntryPrice: 100, Quantity: 1, Leverage: 1, Margin: 25}); err != nil {
+		t.Fatal(err)
+	}
+	h.ClosedAt = "2026-10-05 10:00:00"
+	h.RealizedPnl = 3
+	if err := repo.insertHistory(h); err != nil {
+		t.Fatal(err)
+	}
+
+	time.Sleep(1100 * time.Millisecond) // TIMESTAMP має секундну точність
+	syncStart := time.Now()
+	// Binance-позиція оновилась у цьому синку — її маржа не переноситься
+	if err := repo.upsertPosition(positionRow{CredentialID: bin, MarketID: binFut, Side: "LONG",
+		MarginMode: models.MarginCross, EntryPrice: 100, Quantity: 1, Leverage: 20, Margin: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.transferMarginToHistory(okx, syncStart); err != nil {
+		t.Fatalf("transferMarginToHistory: %v", err)
+	}
+	var latest, older float64
+	_ = db.Get(&latest, `SELECT margin FROM positions WHERE status='closed' AND credential_id=? AND closed_at='2026-10-05 10:00:00'`, okx)
+	_ = db.Get(&older, `SELECT margin FROM positions WHERE status='closed' AND credential_id=? AND closed_at='2026-10-01 10:00:00'`, okx)
+	if latest != 25 || older != 0 {
+		t.Errorf("margin transfer: latest=%v older=%v, want 25/0", latest, older)
+	}
+
+	// Повторний виклик не перетирає вже заповнену маржу
+	mustExec(t, db, `UPDATE positions SET margin = 99 WHERE credential_id=? AND status='open'`, okx)
+	mustExec(t, db, `UPDATE positions SET updated_at = updated_at - INTERVAL 1 HOUR WHERE credential_id=? AND status='open'`, okx)
+	if err := repo.transferMarginToHistory(okx, syncStart); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Get(&latest, `SELECT margin FROM positions WHERE status='closed' AND credential_id=? AND closed_at='2026-10-05 10:00:00'`, okx)
+	if latest != 25 {
+		t.Errorf("margin overwritten on repeat: %v, want 25", latest)
 	}
 }

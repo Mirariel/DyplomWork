@@ -194,6 +194,7 @@ export interface CreateCredentialGroupPayload {
 export interface Bot {
   id: number
   user_id: number
+  credential_id?: number
   exchange: string
   symbol: string
   category: string
@@ -218,6 +219,7 @@ export interface GridLevel {
 }
 
 export interface CreateBotPayload {
+  credential_id?: number
   exchange: string
   symbol: string
   category: string
@@ -298,6 +300,7 @@ export interface ArbitrageOpportunity {
 export interface DCABot {
   id: number
   user_id: number
+  credential_id?: number
   exchange: string
   symbol: string
   category: string
@@ -312,6 +315,7 @@ export interface DCABot {
 }
 
 export interface CreateDCAPayload {
+  credential_id?: number
   exchange: string
   symbol: string
   category: string

@@ -22,23 +22,19 @@ type Trade struct {
 	ExecutedAt      time.Time `db:"executed_at"       json:"executed_at"`
 }
 
-// SpotTradeView — формат відповіді GET /api/spot-trades.
-// Поля і їхні JSON-ключі збережені 1:1 зі старою models.SpotTrade, яка не
-// мала json-тегів (ключі в PascalCase: "ID", "TradedAt", ...).
-// NB: фронтенд (api.ts SpotTrade) очікує snake_case — це наявний баг
-// контракту, винесений у TODO (див. PR), а не виправлений мовчки тут.
+// SpotTradeView — формат відповіді GET /api/spot-trades: snake_case-ключі,
+// як очікує frontend/src/api.ts (SpotTrade). traded_at — Unix ms.
 type SpotTradeView struct {
-	ID        int64     `db:"id"`
-	UserID    int64     `db:"user_id"`
-	Exchange  string    `db:"exchange"`
-	Symbol    string    `db:"symbol"`
-	Side      string    `db:"side"`
-	Quantity  float64   `db:"quantity"`
-	Price     float64   `db:"price"`
-	Fee       float64   `db:"fee"`
-	FeeAsset  string    `db:"fee_asset"`
-	TradedAt  int64     `db:"-"`
-	CreatedAt time.Time `db:"-"` // завжди нульове, як у старій структурі
+	ID       int64   `db:"id"        json:"id"`
+	UserID   int64   `db:"user_id"   json:"user_id"`
+	Exchange string  `db:"exchange"  json:"exchange"`
+	Symbol   string  `db:"symbol"    json:"symbol"`
+	Side     string  `db:"side"      json:"side"`
+	Quantity float64 `db:"quantity"  json:"quantity"`
+	Price    float64 `db:"price"     json:"price"`
+	Fee      float64 `db:"fee"       json:"fee"`
+	FeeAsset string  `db:"fee_asset" json:"fee_asset"`
+	TradedAt int64   `db:"-"         json:"traded_at"`
 
 	ExecutedAt time.Time `db:"executed_at" json:"-"`
 }

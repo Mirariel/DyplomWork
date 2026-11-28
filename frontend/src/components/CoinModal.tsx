@@ -4,6 +4,7 @@ import { X, ExternalLink } from 'lucide-react'
 import { getCredentials, placeOrder, createBot, createDCA } from '../api'
 import type { PlaceOrderPayload, CreateBotPayload, CreateDCAPayload } from '../api'
 import PriceChart from './PriceChart'
+import AccountSelect, { useActiveCredentials, apiErrorMessage } from './AccountSelect'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -258,17 +259,17 @@ function TradeTab({ symbol, currentPrice }: { symbol: string; currentPrice: numb
 // ─── Bot Tab ──────────────────────────────────────────────────────────────────
 
 function BotTab({ symbol, currentPrice }: { symbol: string; currentPrice: number }) {
-  const { data: creds = [] } = useQuery({ queryKey: ['credentials'], queryFn: getCredentials })
+  const { creds } = useActiveCredentials()
   const [botType, setBotType]   = useState<BotType>('grid')
-  const [exchange, setExchange] = useState('')
+  const [credId, setCredId]     = useState<number | ''>('')
   const [preset, setPreset]     = useState<GridPreset>('moderate')
   const [invest, setInvest]     = useState('100')
   const [dcaAmt, setDcaAmt]     = useState('50')
   const [dcaH, setDcaH]         = useState('24')
   const [msg, setMsg]           = useState('')
 
-  const exchanges = [...new Set(creds.map((c) => c.exchange))]
-  const activeEx  = exchange || exchanges[0] || ''
+  const activeCred = creds.find((c) => c.id === credId) ?? creds[0]
+  const activeEx   = activeCred?.exchange ?? ''
 
   const p          = GRID_PRESETS[preset]
   const priceLow   = currentPrice * (1 - p.rangePercent / 200)
@@ -278,17 +279,18 @@ function BotTab({ symbol, currentPrice }: { symbol: string; currentPrice: number
   const gridMut = useMutation({
     mutationFn: createBot,
     onSuccess: () => setMsg('Grid bot created! See Bots page.'),
-    onError:   (e: Error) => setMsg(`Error: ${e.message}`),
+    onError:   (e: Error) => setMsg(`Error: ${apiErrorMessage(e, e.message)}`),
   })
   const dcaMut = useMutation({
     mutationFn: createDCA,
     onSuccess: () => setMsg('DCA bot created! See DCA Bots page.'),
-    onError:   (e: Error) => setMsg(`Error: ${e.message}`),
+    onError:   (e: Error) => setMsg(`Error: ${apiErrorMessage(e, e.message)}`),
   })
 
   const createGrid = () => {
-    if (!activeEx) return
+    if (!activeCred) return
     const payload: CreateBotPayload = {
+      credential_id: activeCred.id,
       exchange: activeEx,
       symbol: `${symbol}USDT`,
       category: 'spot',
@@ -301,8 +303,9 @@ function BotTab({ symbol, currentPrice }: { symbol: string; currentPrice: number
   }
 
   const createDCABot = () => {
-    if (!activeEx) return
+    if (!activeCred) return
     const payload: CreateDCAPayload = {
+      credential_id: activeCred.id,
       exchange: activeEx,
       symbol: `${symbol}USDT`,
       category: 'spot',
@@ -312,24 +315,21 @@ function BotTab({ symbol, currentPrice }: { symbol: string; currentPrice: number
     dcaMut.mutate(payload)
   }
 
-  if (exchanges.length === 0) {
+  if (creds.length === 0) {
     return <p className="text-slate-500 text-sm p-5">No exchange credentials configured.</p>
   }
 
   return (
     <div className="p-4 space-y-4">
-      {/* Exchange */}
+      {/* Account */}
       <div>
-        <label className="block text-xs text-slate-400 mb-1.5">Exchange</label>
-        <select
-          value={activeEx}
-          onChange={(e) => setExchange(e.target.value)}
+        <label className="block text-xs text-slate-400 mb-1.5">Account</label>
+        <AccountSelect
+          creds={creds}
+          value={activeCred?.id ?? ''}
+          onChange={setCredId}
           className="w-full bg-slate-700 border border-slate-600 text-slate-200 text-sm rounded-lg px-3 py-2 focus:outline-none focus:border-blue-500"
-        >
-          {exchanges.map((ex) => (
-            <option key={ex} value={ex}>{ex.charAt(0).toUpperCase() + ex.slice(1)}</option>
-          ))}
-        </select>
+        />
       </div>
 
       {/* Bot type switch */}

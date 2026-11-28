@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Play, Square, Trash2, ShoppingBag } from 'lucide-react'
+import AccountSelect, { useActiveCredentials, apiErrorMessage } from '../components/AccountSelect'
 import {
   createDCA,
   listDCA,
@@ -58,6 +59,10 @@ function CreateDCAForm() {
   const qc = useQueryClient()
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
+  const { creds, isLoading: credsLoading } = useActiveCredentials()
+  const [credId, setCredId] = useState<number | ''>('')
+  const activeCred = creds.find((c) => c.id === credId) ?? creds[0]
+  const activeCredId = activeCred?.id ?? ''
 
   const mutation = useMutation({
     mutationFn: createDCA,
@@ -67,23 +72,34 @@ function CreateDCAForm() {
       setError('')
       setTimeout(() => setSuccess(''), 3000)
     },
-    onError: () => {
-      setError('Failed to create DCA bot.')
+    onError: (e) => {
+      setError(apiErrorMessage(e, 'Failed to create DCA bot.'))
       setSuccess('')
     },
   })
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (!activeCred) return
     const fd = new FormData(e.currentTarget)
     const payload: CreateDCAPayload = {
-      exchange: fd.get('exchange') as string,
+      credential_id: activeCred.id,
+      exchange: activeCred.exchange,
       symbol: (fd.get('symbol') as string).toUpperCase(),
       category: fd.get('category') as string,
       amount_usd: parseFloat(fd.get('amount_usd') as string),
       interval_hours: parseFloat(fd.get('interval_hours') as string),
     }
     mutation.mutate(payload)
+  }
+
+  if (!credsLoading && creds.length === 0) {
+    return (
+      <div className="bg-slate-800 rounded-xl border border-slate-700 p-5">
+        <h2 className="font-semibold text-white mb-2">Create DCA Bot</h2>
+        <p className="text-slate-400 text-sm">No exchange accounts yet. Add an API key in Portfolio → Credentials.</p>
+      </div>
+    )
   }
 
   return (
@@ -106,14 +122,13 @@ function CreateDCAForm() {
         className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"
       >
         <div>
-          <label className="label-sm">Exchange</label>
-          <select name="exchange" className="input-field">
-            {['binance', 'okx', 'bybit'].map((ex) => (
-              <option key={ex} value={ex}>
-                {ex.toUpperCase()}
-              </option>
-            ))}
-          </select>
+          <label className="label-sm">Account</label>
+          <AccountSelect
+            creds={creds}
+            value={activeCredId}
+            onChange={setCredId}
+            className="input-field"
+          />
         </div>
 
         <div>
