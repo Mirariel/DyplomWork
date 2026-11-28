@@ -136,7 +136,7 @@ function CreateDCAForm() {
           <input
             name="symbol"
             required
-            placeholder="BTCUSDT"
+            placeholder="BTC"
             className="input-field uppercase"
           />
         </div>

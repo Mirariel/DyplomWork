@@ -21,20 +21,7 @@ import (
 var _ Trader = (*Bybit)(nil)
 
 func (by *Bybit) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOrder, error) {
-	body := map[string]interface{}{
-		"category":  bybitCategory(req.Category),
-		"symbol":    bybitSymbol(req.Symbol),
-		"side":      bybitSide(req.Side),
-		"orderType": bybitOrderType(req.Type),
-		"qty":       strconv.FormatFloat(req.Quantity, 'f', 8, 64),
-	}
-	if req.ClientOrderID != "" {
-		body["orderLinkId"] = req.ClientOrderID
-	}
-	if req.Type == OrderTypeLimit {
-		body["price"] = strconv.FormatFloat(req.Price, 'f', 8, 64)
-		body["timeInForce"] = "GTC"
-	}
+	body := bybitOrderBody(req)
 
 	bodyBytes, _ := json.Marshal(body)
 	bodyStr := string(bodyBytes)
@@ -144,7 +131,7 @@ func (by *Bybit) GetOrderStatus(creds Credentials, req CancelOrderRequest) (Plac
 // bybitSymbol конвертує базовий тікер у формат Bybit (linear і spot).
 // "BTC" → "BTCUSDT"
 func bybitSymbol(base string) string {
-	return strings.ToUpper(base) + "USDT"
+	return BaseSymbol(base) + "USDT"
 }
 
 // bybitCategory конвертує OrderCategory у рядок Bybit V5 API.
@@ -186,4 +173,30 @@ func bybitNormalizeStatus(s string) OrderStatus {
 		return OrderStatusRejected
 	}
 	return OrderStatusNew
+}
+
+// bybitOrderBody — тіло POST order (без підпису).
+func bybitOrderBody(req PlaceOrderRequest) map[string]interface{} {
+	body := map[string]interface{}{
+		"category":  bybitCategory(req.Category),
+		"symbol":    bybitSymbol(req.Symbol),
+		"side":      bybitSide(req.Side),
+		"orderType": bybitOrderType(req.Type),
+		"qty":       strconv.FormatFloat(req.Quantity, 'f', 8, 64),
+	}
+	if req.IsQuoteBuy() {
+		body["qty"] = strconv.FormatFloat(req.QuoteAmount, 'f', 2, 64)
+		body["marketUnit"] = "quoteCoin"
+	} else if req.Type == OrderTypeMarket && req.Side == OrderSideBuy && req.Category != OrderCategoryFutures {
+		// Bybit за замовчуванням читає qty spot market buy як суму в quote
+		body["marketUnit"] = "baseCoin"
+	}
+	if req.ClientOrderID != "" {
+		body["orderLinkId"] = req.ClientOrderID
+	}
+	if req.Type == OrderTypeLimit {
+		body["price"] = strconv.FormatFloat(req.Price, 'f', 8, 64)
+		body["timeInForce"] = "GTC"
+	}
+	return body
 }

@@ -72,3 +72,14 @@ func normalizeSymbol(symbol string) string {
 func msToTime(ms int64) time.Time {
 	return time.UnixMilli(ms).UTC()
 }
+
+// BaseSymbol — базовий тікер для торгівлі й markets.symbol: "BTCUSDT",
+// "BTC-USDT", "btc" → "BTC". Адаптери самі додають quote (USDT), тож символ
+// з суфіксом дав би "BTCUSDTUSDT". Якщо після нормалізації нічого не
+// лишилось (символ сам є quote, напр. "USDC") — повертає символ як є.
+func BaseSymbol(symbol string) string {
+	if b := normalizeSymbol(symbol); b != "" {
+		return b
+	}
+	return strings.ToUpper(strings.TrimSpace(symbol))
+}

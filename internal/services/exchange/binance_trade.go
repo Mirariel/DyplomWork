@@ -19,22 +19,8 @@ import (
 var _ Trader = (*Binance)(nil)
 
 func (b *Binance) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOrder, error) {
-	ts := strconv.FormatInt(nowMs(), 10)
-
-	params := url.Values{}
-	params.Set("symbol", binanceSymbol(req.Symbol, req.Category))
-	params.Set("side", strings.ToUpper(string(req.Side)))
-	params.Set("type", strings.ToUpper(string(req.Type)))
-	params.Set("quantity", strconv.FormatFloat(req.Quantity, 'f', 8, 64))
-	if req.ClientOrderID != "" {
-		params.Set("newClientOrderId", req.ClientOrderID)
-	}
-	params.Set("timestamp", ts)
-
-	if req.Type == OrderTypeLimit {
-		params.Set("price", strconv.FormatFloat(req.Price, 'f', 8, 64))
-		params.Set("timeInForce", "GTC")
-	}
+	params := binanceOrderParams(req)
+	params.Set("timestamp", strconv.FormatInt(nowMs(), 10))
 
 	// Підписуємо закодований рядок параметрів (без signature)
 	signed := params.Encode()
@@ -150,7 +136,7 @@ func (b *Binance) GetOrderStatus(creds Credentials, req CancelOrderRequest) (Pla
 // binanceSymbol конвертує базовий тікер у формат Binance.
 // "BTC" → "BTCUSDT" (для spot та futures)
 func binanceSymbol(base string, _ OrderCategory) string {
-	return strings.ToUpper(base) + "USDT"
+	return BaseSymbol(base) + "USDT"
 }
 
 func binanceOrderURL(cat OrderCategory) string {
@@ -189,4 +175,25 @@ func binanceNormalizeStatus(s string) OrderStatus {
 		return OrderStatusRejected
 	}
 	return OrderStatusNew
+}
+
+// binanceOrderParams — параметри POST order без timestamp/signature.
+func binanceOrderParams(req PlaceOrderRequest) url.Values {
+	params := url.Values{}
+	params.Set("symbol", binanceSymbol(req.Symbol, req.Category))
+	params.Set("side", strings.ToUpper(string(req.Side)))
+	params.Set("type", strings.ToUpper(string(req.Type)))
+	if req.IsQuoteBuy() {
+		params.Set("quoteOrderQty", strconv.FormatFloat(req.QuoteAmount, 'f', 2, 64))
+	} else {
+		params.Set("quantity", strconv.FormatFloat(req.Quantity, 'f', 8, 64))
+	}
+	if req.ClientOrderID != "" {
+		params.Set("newClientOrderId", req.ClientOrderID)
+	}
+	if req.Type == OrderTypeLimit {
+		params.Set("price", strconv.FormatFloat(req.Price, 'f', 8, 64))
+		params.Set("timeInForce", "GTC")
+	}
+	return params
 }

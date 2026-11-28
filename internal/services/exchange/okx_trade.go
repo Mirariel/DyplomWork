@@ -13,7 +13,6 @@ package exchange
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 )
 
 // Compile-time перевірка що OKX реалізує Trader
@@ -22,19 +21,7 @@ var _ Trader = (*OKX)(nil)
 func (o *OKX) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOrder, error) {
 	path := "/api/v5/trade/order"
 
-	body := map[string]string{
-		"instId":  okxSymbol(req.Symbol, req.Category),
-		"tdMode":  okxTradeMode(req.Category),
-		"side":    string(req.Side),
-		"ordType": okxOrderType(req.Type),
-		"sz":      fmt.Sprintf("%.8f", req.Quantity),
-	}
-	if req.ClientOrderID != "" {
-		body["clOrdId"] = req.ClientOrderID
-	}
-	if req.Type == OrderTypeLimit {
-		body["px"] = fmt.Sprintf("%.8f", req.Price)
-	}
+	body := okxOrderBody(req)
 
 	bodyBytes, _ := json.Marshal(body)
 	bodyStr := string(bodyBytes)
@@ -168,7 +155,7 @@ func (o *OKX) GetOrderStatus(creds Credentials, req CancelOrderRequest) (PlacedO
 // spot: "BTC" → "BTC-USDT"
 // futures (perpetual swap): "BTC" → "BTC-USDT-SWAP"
 func okxSymbol(base string, cat OrderCategory) string {
-	b := strings.ToUpper(base)
+	b := BaseSymbol(base)
 	if cat == OrderCategoryFutures {
 		return b + "-USDT-SWAP"
 	}
@@ -205,4 +192,29 @@ func okxNormalizeStatus(s string) OrderStatus {
 		return OrderStatusCancelled
 	}
 	return OrderStatusNew
+}
+
+// okxOrderBody — тіло POST order (без підпису).
+func okxOrderBody(req PlaceOrderRequest) map[string]string {
+	body := map[string]string{
+		"instId":  okxSymbol(req.Symbol, req.Category),
+		"tdMode":  okxTradeMode(req.Category),
+		"side":    string(req.Side),
+		"ordType": okxOrderType(req.Type),
+		"sz":      fmt.Sprintf("%.8f", req.Quantity),
+	}
+	if req.IsQuoteBuy() {
+		body["sz"] = fmt.Sprintf("%.2f", req.QuoteAmount)
+		body["tgtCcy"] = "quote_ccy"
+	} else if req.Type == OrderTypeMarket && req.Side == OrderSideBuy && req.Category != OrderCategoryFutures {
+		// OKX за замовчуванням читає sz spot market buy як суму в quote
+		body["tgtCcy"] = "base_ccy"
+	}
+	if req.ClientOrderID != "" {
+		body["clOrdId"] = req.ClientOrderID
+	}
+	if req.Type == OrderTypeLimit {
+		body["px"] = fmt.Sprintf("%.8f", req.Price)
+	}
+	return body
 }
