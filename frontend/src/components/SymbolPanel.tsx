@@ -105,6 +105,9 @@ export function SymbolPanel({ symbol, onSymbolChange }: Props) {
   const keyRef = useRef(`${symbol}:${interval}`)
   const hasMoreRef = useRef(true)
   const loadingOlderRef = useRef(false)
+  const settlingRef = useRef(false) // перший вигляд нового символу ще не відмальовано
+  const pendingViewRef = useRef(false) // початковий масштаб чекає ширини графіка
+  const applyInitialViewRef = useRef<() => void>(() => {})
   const [loadingOlder, setLoadingOlder] = useState(false)
 
   const { data = [], isLoading, isError } = useQuery({
@@ -165,12 +168,16 @@ export function SymbolPanel({ symbol, onSymbolChange }: Props) {
 
     // Прокрутка/віддалення до лівого краю — довантажити старіші свічки
     const onRange = (range: LogicalRange | null) => {
+      // Прихований контейнер (ширина 0) дає довільний діапазон — не вантажимо
+      if (!chartRef.current?.clientWidth || settlingRef.current) return
       if (range && range.from < LOAD_THRESHOLD) void loadOlderRef.current()
     }
     chart.timeScale().subscribeVisibleLogicalRangeChange(onRange)
 
     const ro = new ResizeObserver(() => {
-      if (chartRef.current) chart.applyOptions({ width: chartRef.current.clientWidth })
+      if (!chartRef.current) return
+      chart.applyOptions({ width: chartRef.current.clientWidth })
+      if (pendingViewRef.current) applyInitialViewRef.current()
     })
     ro.observe(chartRef.current)
 
@@ -181,6 +188,22 @@ export function SymbolPanel({ symbol, onSymbolChange }: Props) {
       chartApi.current = null
     }
   }, [])
+
+  // Початковий масштаб: останні cfg.limit свічок. Задається шириною свічки,
+  // бо setData не скидає масштаб попереднього символу/інтервалу. Якщо
+  // графік ще без ширини (верстка не готова) — застосуємо при першому resize.
+  const applyInitialView = () => {
+    const ts = chartApi.current?.timeScale()
+    const plotWidth = (chartRef.current?.clientWidth ?? 0) - 70 // мінус шкала цін
+    if (!ts || plotWidth <= 0) {
+      pendingViewRef.current = true
+      return
+    }
+    pendingViewRef.current = false
+    ts.applyOptions({ barSpacing: Math.max(2, plotWidth / cfg.limit), rightOffset: 2 })
+    ts.scrollToRealTime()
+  }
+  applyInitialViewRef.current = applyInitialView
 
   // Новий символ / інтервал — починаємо з чистого графіка
   useEffect(() => {
@@ -199,15 +222,18 @@ export function SymbolPanel({ symbol, onSymbolChange }: Props) {
     const all = klinesRef.current
 
     if (all.length === 0) {
-      // Перше завантаження: усі 500 свічок, у вікні — останні cfg.limit
+      // Перше завантаження: усі 500 свічок, у вікні — останні cfg.limit.
       klinesRef.current = data
       if (data.length < INITIAL_LIMIT) hasMoreRef.current = false
+      // setData одразу шле подію діапазону ще зі СТАРИМ масштабом (новий
+      // застосовується на наступному кадрі) — ігноруємо події, доки
+      // перший вигляд не відмалюється, інакше довантаження почалось би даремно.
+      settlingRef.current = true
+      applyInitialView()
       cs.setData(data.map(toCandle))
       vs.setData(data.map(toVolume))
-      chartApi.current?.timeScale().setVisibleLogicalRange({
-        from: Math.max(0, data.length - cfg.limit),
-        to: data.length - 1 + 2,
-      })
+      chartApi.current?.timeScale().scrollToRealTime()
+      requestAnimationFrame(() => requestAnimationFrame(() => { settlingRef.current = false }))
       return
     }
 
@@ -231,6 +257,8 @@ export function SymbolPanel({ symbol, onSymbolChange }: Props) {
     const oldest = all[0].time
     loadingOlderRef.current = true
     setLoadingOlder(true)
+    // Лівий край вигляду після зсуву (null — нічого не додали або помилка)
+    let nextFrom: number | null = null
     try {
       const older = await fetchKlines(symbol, interval, PAGE_LIMIT, oldest * 1000 - 1)
       if (key !== keyRef.current) return // символ/інтервал змінились, поки чекали
@@ -247,13 +275,21 @@ export function SymbolPanel({ symbol, onSymbolChange }: Props) {
       volSeries.current?.setData(klinesRef.current.map(toVolume))
       // Логічні індекси зсунулись на fresh.length — тримаємо той самий вигляд
       if (ts && range) {
-        ts.setVisibleLogicalRange({ from: range.from + fresh.length, to: range.to + fresh.length })
+        nextFrom = range.from + fresh.length
+        ts.setVisibleLogicalRange({ from: nextFrom, to: range.to + fresh.length })
       }
     } catch {
       // мережа / ліміт Binance — спробуємо при наступній прокрутці
     } finally {
       loadingOlderRef.current = false
       setLoadingOlder(false)
+    }
+    // Подія зміни діапазону від нашого ж зсуву приходить, поки йде
+    // завантаження, і ігнорується — тож якщо графік віддалено далі, ніж
+    // вистачило однієї порції, вантажимо наступну одразу. Лише після
+    // успішної порції: при помилці чекаємо наступної дії користувача.
+    if (nextFrom !== null && nextFrom < LOAD_THRESHOLD && key === keyRef.current && hasMoreRef.current) {
+      void loadOlderRef.current()
     }
   }
 
