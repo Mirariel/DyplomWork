@@ -19,6 +19,10 @@ import (
 var _ Trader = (*Binance)(nil)
 
 func (b *Binance) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOrder, error) {
+	req, err := prepareOrder(req, binanceRules, false)
+	if err != nil {
+		return PlacedOrder{}, err
+	}
 	params := binanceOrderParams(req)
 	params.Set("timestamp", strconv.FormatInt(nowMs(), 10))
 
@@ -56,7 +60,7 @@ func (b *Binance) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOr
 		Type:      req.Type,
 		Category:  req.Category,
 		Quantity:  req.Quantity,
-		Price:     parseFloat(resp.Price),
+		Price:     req.Price,
 		FilledQty: parseFloat(resp.ExecutedQty),
 		Status:    binanceNormalizeStatus(resp.Status),
 	}, nil
@@ -186,13 +190,13 @@ func binanceOrderParams(req PlaceOrderRequest) url.Values {
 	if req.IsQuoteBuy() {
 		params.Set("quoteOrderQty", strconv.FormatFloat(req.QuoteAmount, 'f', 2, 64))
 	} else {
-		params.Set("quantity", strconv.FormatFloat(req.Quantity, 'f', 8, 64))
+		params.Set("quantity", req.qtyString())
 	}
 	if req.ClientOrderID != "" {
 		params.Set("newClientOrderId", req.ClientOrderID)
 	}
 	if req.Type == OrderTypeLimit {
-		params.Set("price", strconv.FormatFloat(req.Price, 'f', 8, 64))
+		params.Set("price", req.priceString())
 		params.Set("timeInForce", "GTC")
 	}
 	return params

@@ -213,6 +213,7 @@ func (s *SmartOrderService) executeOrder(o models.SmartOrder) {
 	}
 
 	_ = s.orders.UpdateStatus(dbOrder.ID, placed.OrderID, string(placed.Status), placed.FilledQty, placed.AvgPrice)
+	_ = s.orders.SetPlacedQtyPrice(dbOrder.ID, placed.Quantity, placed.Price)
 	_ = s.smartOrders.MarkTriggered(o.ID, dbOrder.ID)
 
 	s.logger.Info("smart_order: executed",

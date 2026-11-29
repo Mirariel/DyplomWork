@@ -21,6 +21,10 @@ import (
 var _ Trader = (*Bybit)(nil)
 
 func (by *Bybit) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOrder, error) {
+	req, err := prepareOrder(req, bybitRules, false)
+	if err != nil {
+		return PlacedOrder{}, err
+	}
 	body := bybitOrderBody(req)
 
 	bodyBytes, _ := json.Marshal(body)
@@ -182,7 +186,7 @@ func bybitOrderBody(req PlaceOrderRequest) map[string]interface{} {
 		"symbol":    bybitSymbol(req.Symbol),
 		"side":      bybitSide(req.Side),
 		"orderType": bybitOrderType(req.Type),
-		"qty":       strconv.FormatFloat(req.Quantity, 'f', 8, 64),
+		"qty":       req.qtyString(),
 	}
 	if req.IsQuoteBuy() {
 		body["qty"] = strconv.FormatFloat(req.QuoteAmount, 'f', 2, 64)
@@ -195,7 +199,7 @@ func bybitOrderBody(req PlaceOrderRequest) map[string]interface{} {
 		body["orderLinkId"] = req.ClientOrderID
 	}
 	if req.Type == OrderTypeLimit {
-		body["price"] = strconv.FormatFloat(req.Price, 'f', 8, 64)
+		body["price"] = req.priceString()
 		body["timeInForce"] = "GTC"
 	}
 	return body
