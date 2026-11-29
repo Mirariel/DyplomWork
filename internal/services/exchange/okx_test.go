@@ -10,9 +10,10 @@ import (
 // by a factor of 100 (P-035).
 //
 // Real example: XAG-USD-SWAP
-//   qty = 1983 contracts, ctVal = 0.01, entry = 57.59, leverage = 25
-//   NotionalEntryUsd = |1983| * 0.01 * 57.59 = 1141.9917 ≈ 1141.99
-//   InitialMargin = 1141.99 / 25 = 45.68
+//
+//	qty = 1983 contracts, ctVal = 0.01, entry = 57.59, leverage = 25
+//	NotionalEntryUsd = |1983| * 0.01 * 57.59 = 1141.9917 ≈ 1141.99
+//	InitialMargin = 1141.99 / 25 = 45.68
 //
 // Without ctVal: 1983 * 57.59 = 114199.97 → margin = 4568.00 (100x too large)
 func TestOKXNotionalEntryUsd(t *testing.T) {

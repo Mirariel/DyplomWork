@@ -127,7 +127,6 @@ TradeTracker Go — мультибіржовий портфельний трек
 | Smart-order scheduler | Кожні 30 с (fallback); миттєво при NATS `market.prices.updated` |
 | Grid-bot scheduler | Кожні 10 с |
 | DCA scheduler | Кожні 5 хв |
-| Snapshot scheduler | Щогодини (`portfolio-snapshots`) |
 | Metrics scheduler | Кожні 30 с: кількість активних ботів і смарт-ордерів |
 | NATS subscribe | `market.prices.updated` → `smartOrderService.CheckAndTrigger()` |
 
@@ -143,12 +142,8 @@ TradeTracker Go — мультибіржовий портфельний трек
 | Coin performance | `GET /api/analytics/coins` |
 | Snapshots / chart | `GET /api/analytics/snapshots`, `POST /api/analytics/snapshot`, `GET /api/analytics/chart` (15-хв бакети) |
 | Arbitrage | `GET /api/analytics/arbitrage?min_spread=0.5` |
-| AI-порадник | `POST /api/ai/ask` → Claude API (`ANTHROPIC_API_KEY`), контекст — статистика угод користувача |
-| Snapshot scheduler | Кожну хвилину + одразу при старті (`snapshots`) |
-
-> Знімки портфеля зараз пишуть два планувальники: analytics (щохвилини) і trading (щогодини).
-> Коментар у `cmd/analytics/main.go` каже «кожну годину», а інтервал — 1 хв. Це не виправлено.
-> Треба визначитись, який сервіс володіє знімками.
+| AI-порадник | `POST /api/ai/ask` → Claude API (`claude-opus-5-5`, effort `low`, `ANTHROPIC_API_KEY`), контекст — статистика угод користувача |
+| Snapshot scheduler | Кожну хвилину + одразу при старті (`snapshots`). Єдиний планувальник знімків: trading їх не пише |
 
 ---
 
@@ -228,9 +223,8 @@ DyplomWork/
 │   ├── trading/main.go         — портфель, ордери, боти, NATS subscribe, планувальники ботів
 │   ├── analytics/main.go       — аналітика, знімки портфеля, AI-порадник
 │   ├── migrate/main.go         — CLI міграцій (up / down / version / force); up = 000001–000022 + backfill v4
-│   ├── migrate-data/           — backfill credential_id v4, звіт і застосування ручного розбору
-│   │   └── testdata/legacy_seed.sql — синтетичні дані v3 для репетиції міграції
-│   └── server/main.go          — старий моноліт (legacy, не в Docker, не підтримується)
+│   └── migrate-data/           — backfill credential_id v4, звіт і застосування ручного розбору
+│       └── testdata/legacy_seed.sql — синтетичні дані v3 для репетиції міграції
 │
 ├── internal/                   — пакети, спільні для всіх сервісів
 │   ├── config/config.go        — .env → Config (БД, JWT, NATS, URL сервісів, інтервали синку)

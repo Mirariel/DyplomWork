@@ -13,10 +13,10 @@ func TestMarketPrice_PerExchange(t *testing.T) {
 		want             float64
 	}{
 		{"binance", "BTC", 100},
-		{"okx", "BTC", 101},  // своя ціна OKX, не Binance
+		{"okx", "BTC", 101},   // своя ціна OKX, не Binance
 		{"bybit", "BTC", 102}, // своя ціна Bybit
-		{"okx", "ETH", 10},   // OKX не котирує — fallback Binance
-		{"kraken", "SOL", 5}, // невідома біржа — fallback за пріоритетом
+		{"okx", "ETH", 10},    // OKX не котирує — fallback Binance
+		{"kraken", "SOL", 5},  // невідома біржа — fallback за пріоритетом
 		{"okx", "USDT", 1},
 		{"binance", "NOPE", 0},
 	}

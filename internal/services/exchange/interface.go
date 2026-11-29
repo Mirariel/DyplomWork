@@ -24,7 +24,7 @@ type Balance struct {
 // Position — відкрита ф'ючерсна/маржинальна позиція
 type Position struct {
 	Symbol           string
-	Side             string  // "LONG" | "SHORT"
+	Side             string // "LONG" | "SHORT"
 	Quantity         float64
 	EntryPrice       float64
 	MarkPrice        float64
@@ -55,13 +55,13 @@ type ClosedTrade struct {
 
 // SpotTrade — одна спот-угода (buy/sell)
 type SpotTrade struct {
-	Symbol    string
-	Side      string  // "buy" | "sell"
-	Quantity  float64
-	Price     float64
-	Fee       float64
-	FeeAsset  string
-	TradedAt  int64 // Unix timestamp ms
+	Symbol   string
+	Side     string // "buy" | "sell"
+	Quantity float64
+	Price    float64
+	Fee      float64
+	FeeAsset string
+	TradedAt int64 // Unix timestamp ms
 
 	// Ідентифікатори біржі (порожньо, якщо біржа не віддала): id ордера —
 	// для прив'язки fill до рядка orders; id угоди — trades.exchange_trade_id.

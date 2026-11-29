@@ -79,15 +79,15 @@ func main() {
 		logger.Info("price cache: in-memory")
 	}
 
-	userRepo     := models.NewUserRepository(db)
+	userRepo := models.NewUserRepository(db)
 	priceService := services.NewPriceService(db, priceStore, logger)
-	topSvc       := services.NewTopSymbolsService(redisClient, logger)
+	topSvc := services.NewTopSymbolsService(redisClient, logger)
 
 	// ── Handlers served directly by the gateway ──────────────────────────────
 	authHandler := handlers.NewAuthHandler(userRepo, cfg.JWTSecret)
 
 	// ── WebSocket ─────────────────────────────────────────────────────────────
-	hub      := ws.NewHub()
+	hub := ws.NewHub()
 	wsServer := ws.NewServer(hub, db, enc, priceService, topSvc, cfg.JWTSecret, logger)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -201,8 +201,8 @@ func main() {
 	}))
 
 	authLimiter := limiter.New(limiter.Config{
-		Max:        10,
-		Expiration: 1 * time.Minute,
+		Max:          10,
+		Expiration:   1 * time.Minute,
 		KeyGenerator: func(c *fiber.Ctx) string { return c.IP() },
 		LimitReached: func(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
@@ -230,20 +230,20 @@ func main() {
 	api.Get("/market/top-symbols", mdProxy)
 
 	// Proxy: trading
-	api.All("/portfolio*",    trProxy)
-	api.All("/positions/*",   trProxy)
-	api.All("/history/*",     trProxy)
-	api.All("/orders*",       trProxy)
-	api.All("/smart-orders*",       trProxy)
+	api.All("/portfolio*", trProxy)
+	api.All("/positions/*", trProxy)
+	api.All("/history/*", trProxy)
+	api.All("/orders*", trProxy)
+	api.All("/smart-orders*", trProxy)
 	api.All("/credential-groups*", trProxy)
-	api.All("/bots*",              trProxy)
-	api.All("/dca*",          trProxy)
-	api.All("/futures*",      trProxy)
-	api.All("/spot-trades*",  trProxy)
+	api.All("/bots*", trProxy)
+	api.All("/dca*", trProxy)
+	api.All("/futures*", trProxy)
+	api.All("/spot-trades*", trProxy)
 
 	// Proxy: analytics
 	api.All("/analytics*", anProxy)
-	api.All("/ai/*",       anProxy)
+	api.All("/ai/*", anProxy)
 
 	// ── WebSocket ─────────────────────────────────────────────────────────────
 	app.Use("/ws", func(c *fiber.Ctx) error {

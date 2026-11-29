@@ -202,7 +202,8 @@ cd frontend && npm test
 ```
 
 Інтеграційні тести самі створюють тестову БД і застосовують міграції.
-Для нестандартного DSN: `TEST_DB_DSN=user:pass@tcp(host:port)/tradetracker_test?parseTime=true`.
+Для нестандартного DSN: `TEST_DB_DSN=user:pass@tcp(host:port)/tradetracker_test?parseTime=true&multiStatements=true`
+і `TEST_ADMIN_DSN=user:pass@tcp(host:port)/?parseTime=true` (без імені БД; `parseTime` потрібен тестам `datamigrate`).
 MySQL з Docker Compose підходить (порт 3306, пароль з `DB_PASSWORD`, за замовчуванням `tradetracker`).
 
 ---

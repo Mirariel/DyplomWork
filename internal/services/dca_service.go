@@ -174,4 +174,3 @@ func (s *DCAService) executeBuy(bot models.DCABot) {
 
 	s.notifier.DCABought(bot.Symbol, bot.Exchange, actualQty, bot.AmountUSD, currentPrice)
 }
-

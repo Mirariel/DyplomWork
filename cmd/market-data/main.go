@@ -30,8 +30,8 @@ import (
 	"github.com/okochadmytro/tradetracker/internal/handlers"
 	"github.com/okochadmytro/tradetracker/internal/metrics"
 	"github.com/okochadmytro/tradetracker/internal/middleware"
-	natspkg "github.com/okochadmytro/tradetracker/internal/nats"
 	"github.com/okochadmytro/tradetracker/internal/models"
+	natspkg "github.com/okochadmytro/tradetracker/internal/nats"
 	"github.com/okochadmytro/tradetracker/internal/scheduler"
 	"github.com/okochadmytro/tradetracker/internal/services"
 )
@@ -76,10 +76,10 @@ func main() {
 
 	topSvc := services.NewTopSymbolsService(redisClient, logger)
 
-	portfolioRepo    := models.NewPortfolioRepository(db)
-	syncService      := services.NewSyncService(db, enc, logger)
-	priceService     := services.NewPriceService(db, priceStore, logger)
-	snapshotRepo     := models.NewSnapshotRepository(db)
+	portfolioRepo := models.NewPortfolioRepository(db)
+	syncService := services.NewSyncService(db, enc, logger)
+	priceService := services.NewPriceService(db, priceStore, logger)
+	snapshotRepo := models.NewSnapshotRepository(db)
 	analyticsService := services.NewAnalyticsService(db, snapshotRepo, priceService, logger)
 
 	// NATS — publish price updates so trading can trigger smart-order checks
@@ -217,10 +217,10 @@ func main() {
 
 	api := app.Group("/api", middleware.InternalAuth())
 	syncGroup := api.Group("/sync")
-	syncGroup.Post("/full",      syncHandler.FullSync)
+	syncGroup.Post("/full", syncHandler.FullSync)
 	syncGroup.Post("/positions", syncHandler.SyncPositions)
-	syncGroup.Post("/history",   syncHandler.SyncHistory)
-	syncGroup.Get("/prices",     syncHandler.UpdatePrices)
+	syncGroup.Post("/history", syncHandler.SyncHistory)
+	syncGroup.Get("/prices", syncHandler.UpdatePrices)
 
 	// Топ символи по 24h об'єму (публічні ринкові дані)
 	api.Get("/market/top-symbols", func(c *fiber.Ctx) error {

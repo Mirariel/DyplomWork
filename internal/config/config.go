@@ -51,15 +51,15 @@ func Load() *Config {
 	}
 
 	return &Config{
-		AppPort:       getEnv("APP_PORT", "8080"),
-		AppDebug:      getEnvBool("APP_DEBUG", false),
-		JWTSecret:     getEnv("JWT_SECRET", "change-me-in-production"),
+		AppPort:   getEnv("APP_PORT", "8080"),
+		AppDebug:  getEnvBool("APP_DEBUG", false),
+		JWTSecret: getEnv("JWT_SECRET", "change-me-in-production"),
 
-		DBHost:        getEnv("DB_HOST", "127.0.0.1"),
-		DBPort:        getEnv("DB_PORT", "3306"),
-		DBUser:        getEnv("DB_USER", "root"),
-		DBPassword:    getEnv("DB_PASSWORD", ""),
-		DBName:        getEnv("DB_NAME", "tradetracker"),
+		DBHost:     getEnv("DB_HOST", "127.0.0.1"),
+		DBPort:     getEnv("DB_PORT", "3306"),
+		DBUser:     getEnv("DB_USER", "root"),
+		DBPassword: getEnv("DB_PASSWORD", ""),
+		DBName:     getEnv("DB_NAME", "tradetracker"),
 
 		EncryptionKey: getEnv("APP_KEY", ""),
 		AnthropicKey:  getEnv("ANTHROPIC_API_KEY", ""),
@@ -71,8 +71,8 @@ func Load() *Config {
 		NatsURL: getEnv("NATS_URL", "nats://localhost:4222"),
 
 		MarketDataURL: getEnv("MARKET_DATA_URL", "http://localhost:8081"),
-		TradingURL:    getEnv("TRADING_URL",     "http://localhost:8082"),
-		AnalyticsURL:  getEnv("ANALYTICS_URL",   "http://localhost:8083"),
+		TradingURL:    getEnv("TRADING_URL", "http://localhost:8082"),
+		AnalyticsURL:  getEnv("ANALYTICS_URL", "http://localhost:8083"),
 
 		SyncLiveInterval: getEnvDuration("SYNC_LIVE_INTERVAL", 20*time.Second),
 		SyncDeepInterval: getEnvDuration("SYNC_DEEP_INTERVAL", 15*time.Minute),

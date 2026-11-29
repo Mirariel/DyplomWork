@@ -178,16 +178,16 @@ func (s *SmartOrderService) executeOrder(o models.SmartOrder) {
 	// client_order_id — ДО виклику біржі (ідемпотентність при ретраї)
 	clientOrderID := NewClientOrderID()
 	dbOrder := &models.Order{
-		UserID:       o.UserID,
-		CredentialID: o.CredentialID,
-		Exchange:     exchangeName,
-		Symbol:       o.Symbol,
-		Side:         o.Side,
-		Type:         "market",
-		Category:     o.Category,
-		Leverage:     o.Leverage,
-		Quantity:     o.Quantity,
-		Status:       "new",
+		UserID:        o.UserID,
+		CredentialID:  o.CredentialID,
+		Exchange:      exchangeName,
+		Symbol:        o.Symbol,
+		Side:          o.Side,
+		Type:          "market",
+		Category:      o.Category,
+		Leverage:      o.Leverage,
+		Quantity:      o.Quantity,
+		Status:        "new",
 		ClientOrderID: &clientOrderID,
 	}
 	if err := s.orders.Create(dbOrder); err != nil {
@@ -197,11 +197,11 @@ func (s *SmartOrderService) executeOrder(o models.SmartOrder) {
 	}
 
 	placed, err := trader.PlaceOrder(creds, exchange.PlaceOrderRequest{
-		Symbol:   o.Symbol,
-		Side:     exchange.OrderSide(o.Side),
-		Type:     exchange.OrderTypeMarket,
-		Category: exchange.OrderCategory(o.Category),
-		Quantity: o.Quantity,
+		Symbol:        o.Symbol,
+		Side:          exchange.OrderSide(o.Side),
+		Type:          exchange.OrderTypeMarket,
+		Category:      exchange.OrderCategory(o.Category),
+		Quantity:      o.Quantity,
 		ClientOrderID: clientOrderID,
 	})
 	if err != nil {
@@ -221,4 +221,3 @@ func (s *SmartOrderService) executeOrder(o models.SmartOrder) {
 
 	s.notifier.SmartOrderTriggered(o.Type, o.Symbol, exchangeName, placed.AvgPrice)
 }
-

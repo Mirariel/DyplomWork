@@ -116,15 +116,15 @@ func (o *OKX) GetOrderStatus(creds Credentials, req CancelOrderRequest) (PlacedO
 		Code string `json:"code"`
 		Msg  string `json:"msg"`
 		Data []struct {
-			OrdId   string `json:"ordId"`
-			InstId  string `json:"instId"`
-			Side    string `json:"side"`
-			OrdType string `json:"ordType"`
-			Sz      string `json:"sz"`
-			Px      string `json:"px"`
+			OrdId     string `json:"ordId"`
+			InstId    string `json:"instId"`
+			Side      string `json:"side"`
+			OrdType   string `json:"ordType"`
+			Sz        string `json:"sz"`
+			Px        string `json:"px"`
 			AccFillSz string `json:"accFillSz"`
-			AvgPx   string `json:"avgPx"`
-			State   string `json:"state"`
+			AvgPx     string `json:"avgPx"`
+			State     string `json:"state"`
 		} `json:"data"`
 	}
 	if err := getJSON(okxBaseURL+path+query, headers, &resp); err != nil {

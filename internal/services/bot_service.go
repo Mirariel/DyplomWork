@@ -327,7 +327,6 @@ func (s *BotService) calcLevels(low, high float64, grids int) []float64 {
 	return levels
 }
 
-
 // botOrderOf — прив'язка ордерів grid-бота в orders.
 func botOrderOf(bot *models.Bot) botOrder {
 	return botOrder{BotID: bot.ID, CredentialID: bot.CredentialID, MarketID: bot.MarketID}
