@@ -188,7 +188,7 @@ func okxNormalizeStatus(s string) OrderStatus {
 		return OrderStatusPartial
 	case "filled":
 		return OrderStatusFilled
-	case "canceled":
+	case "canceled", "mmp_canceled":
 		return OrderStatusCancelled
 	}
 	return OrderStatusNew

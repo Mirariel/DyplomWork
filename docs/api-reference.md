@@ -273,9 +273,12 @@ Prometheus метрики (text/plain format).
 
 ---
 
-### GET /api/orders?status=new&credential_ids=1,2,3
-Список ордерів (останні 100). Фільтри:
-- `status` — `new | partial | filled | cancelled | rejected`
+### GET /api/orders?status=open&credential_ids=1,2,3
+Список ордерів (останні 100; для `open` — 200). Фільтри:
+- `status` — `open | new | partial | filled | cancelled | rejected`.
+  `open` — ордери, що висять на біржі: є `exchange_order_id`, статус `new` або `partial`, акаунт не архівовано.
+  Відхилені біржею (`rejected`) лишаються в БД, але в `open` не входять. Сторінка Orders використовує `open`.
+  Без `status` — усі ордери.
 - `credential_ids` — список credential ID через кому (наприклад `1,2,3`)
 
 ### GET /api/orders/:id
@@ -283,6 +286,10 @@ Prometheus метрики (text/plain format).
 
 ### DELETE /api/orders/:id
 Скасувати ордер. **Відповідь 200:** `{ "status": "cancelled", "id": 42 }`
+
+**Помилки:** 409 — ордер уже `filled` / `cancelled` / `rejected` або ще без `exchange_order_id`.
+Якщо біржа не скасувала ордер, бо він уже виконаний чи скасований там, статус у БД оновлюється
+і повертається 409 `order is already <status> on the exchange`. Інша помилка біржі — 502.
 
 ---
 

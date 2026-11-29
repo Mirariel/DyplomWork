@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { isAxiosError } from 'axios'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { XCircle } from 'lucide-react'
 import {
@@ -81,11 +82,13 @@ function mergeRows(orders: Order[], smartOrders: SmartOrder[]): UnifiedRow[] {
       priceLabel: o.price > 0 ? fmt$(o.price) : '—',
       status: o.status, createdAt: o.created_at,
       // ордери ботів скасовує сам бот (Stop), інакше сітка розсинхронізується
-      cancellable: !o.bot_id && (o.status === 'open' || o.status === 'new'),
+      cancellable: !o.bot_id && (o.status === 'new' || o.status === 'partial'),
       botId: o.bot_id,
     })
   }
   for (const o of smartOrders) {
+    // спрацьовані, скасовані й невдалі смарт-ордери більше не чекають ціни
+    if (o.status !== 'active') continue
     const isTrailing = o.type === 'trailing_stop'
     rows.push({
       kind: 'smart', id: o.id, credentialId: o.credential_id, exchange: o.exchange,
@@ -119,7 +122,8 @@ function OrdersList() {
 
   const { data: orders = [], isLoading: ordersLoading } = useQuery({
     queryKey: ['orders', filterCredIDs],
-    queryFn: () => listOrders(filterCredIDs ? { credential_ids: filterCredIDs!.join(',') } : undefined),
+    // лише ордери, що висять на біржі: відхилені біржею, виконані й скасовані не показуються
+    queryFn: () => listOrders({ status: 'open', ...(filterCredIDs ? { credential_ids: filterCredIDs.join(',') } : {}) }),
     refetchInterval: 10_000,
   })
   const { data: smartOrders = [], isLoading: smartLoading } = useQuery({
@@ -128,8 +132,24 @@ function OrdersList() {
     refetchInterval: 10_000,
   })
 
-  const cancelOrderMut = useMutation({ mutationFn: cancelOrder, onSuccess: () => qc.invalidateQueries({ queryKey: ['orders'] }) })
-  const cancelSmartMut = useMutation({ mutationFn: cancelSmartOrder, onSuccess: () => qc.invalidateQueries({ queryKey: ['smart-orders'] }) })
+  const [cancelError, setCancelError] = useState('')
+  const onCancelError = (err: unknown) => {
+    const msg = isAxiosError(err) ? (err.response?.data as { error?: string } | undefined)?.error : undefined
+    setCancelError(msg ?? (err instanceof Error ? err.message : 'Cancel failed'))
+  }
+  // після будь-якої спроби оновлюємо список: ордер міг уже виконатися на біржі
+  const cancelOrderMut = useMutation({
+    mutationFn: cancelOrder,
+    onMutate: () => setCancelError(''),
+    onError: onCancelError,
+    onSettled: () => qc.invalidateQueries({ queryKey: ['orders'] }),
+  })
+  const cancelSmartMut = useMutation({
+    mutationFn: cancelSmartOrder,
+    onMutate: () => setCancelError(''),
+    onError: onCancelError,
+    onSettled: () => qc.invalidateQueries({ queryKey: ['smart-orders'] }),
+  })
 
   const filteredSmartOrders = filterCredIDs
     ? smartOrders.filter((so) => so.credential_id && filterCredIDs!.includes(so.credential_id))
@@ -160,11 +180,15 @@ function OrdersList() {
             </optgroup>
           )}
         </select>
-        <h2 className="font-semibold text-white text-sm">Orders ({rows.length})</h2>
+        <h2 className="font-semibold text-white text-sm">Open orders ({rows.length})</h2>
       </div>
 
+      {cancelError && (
+        <p role="alert" className="px-5 py-2 text-sm text-red-400 border-b border-slate-700">{cancelError}</p>
+      )}
+
       {rows.length === 0 ? (
-        <p className="px-5 py-6 text-sm text-slate-500">No orders found.</p>
+        <p className="px-5 py-6 text-sm text-slate-500">No open orders.</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -202,6 +226,8 @@ function OrdersList() {
                         onClick={() => r.kind === 'order' ? cancelOrderMut.mutate(r.id) : cancelSmartMut.mutate(r.id)}
                         disabled={cancelOrderMut.isPending || cancelSmartMut.isPending}
                         className="text-slate-400 hover:text-red-400 transition-colors disabled:opacity-50"
+                        title="Cancel order"
+                        aria-label={`Cancel order ${r.kind === 'smart' ? 'S' : ''}#${r.id}`}
                       >
                         <XCircle size={16} />
                       </button>

@@ -204,7 +204,7 @@ func (h *OrderHandler) CancelOrder(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "order not found"})
 	}
-	if dbOrder.Status == "filled" || dbOrder.Status == "cancelled" {
+	if dbOrder.Status == "filled" || dbOrder.Status == "cancelled" || dbOrder.Status == "rejected" {
 		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
 			"error": "order is already " + dbOrder.Status,
 		})
@@ -232,10 +232,29 @@ func (h *OrderHandler) CancelOrder(c *fiber.Ctx) error {
 		Symbol:   dbOrder.Symbol,
 		Category: exchange.OrderCategory(dbOrder.Category),
 	}); err != nil {
+		// Біржа не скасувала — можливо, ордер уже виконаний чи скасований там.
+		// Тоді оновлюємо статус і кажемо про це, а не віддаємо сиру помилку.
+		live, lerr := trader.GetOrderStatus(creds, exchange.CancelOrderRequest{
+			OrderID:  dbOrder.ExchangeOrderID,
+			Symbol:   dbOrder.Symbol,
+			Category: exchange.OrderCategory(dbOrder.Category),
+		})
+		if lerr == nil && services.IsFinalOrderStatus(live.Status) {
+			if uerr := h.orders.UpdateStatusByExchangeID(*dbOrder.CredentialID, dbOrder.ExchangeOrderID,
+				string(live.Status), live.FilledQty, live.AvgPrice); uerr != nil {
+				h.logger.Error("order: status update failed", "order_id", dbOrder.ID, "error", uerr)
+			}
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+				"error":  "order is already " + string(live.Status) + " on the exchange",
+				"status": live.Status,
+			})
+		}
 		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": err.Error()})
 	}
 
-	_ = h.orders.UpdateStatus(dbOrder.ID, dbOrder.ExchangeOrderID, "cancelled", dbOrder.FilledQty, dbOrder.AvgPrice)
+	if err := h.orders.UpdateStatus(dbOrder.ID, dbOrder.ExchangeOrderID, "cancelled", dbOrder.FilledQty, dbOrder.AvgPrice); err != nil {
+		h.logger.Error("order: cancelled on exchange but DB update failed", "order_id", dbOrder.ID, "error", err)
+	}
 	return c.JSON(fiber.Map{"status": "cancelled", "id": dbOrder.ID})
 }
 
@@ -285,21 +304,35 @@ func (h *OrderHandler) GetOrder(c *fiber.Ctx) error {
 	return c.JSON(dbOrder)
 }
 
-// GET /api/orders?status=new&credential_id=5 — список ордерів користувача
+// GET /api/orders?status=open&credential_ids=5,7 — список ордерів користувача.
+// status=open — лише ордери, що висять на біржі (прийняті, не виконані, не скасовані);
+// інший status — точний збіг; без status — усі (включно з відхиленими біржею).
 func (h *OrderHandler) ListOrders(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	status := c.Query("status", "")
 
 	// Фільтрація по credential_id (одному або кільком через кому)
+	var credIDs []int64
 	credFilter := c.Query("credential_ids", "")
 	if credFilter != "" {
 		parts := strings.Split(credFilter, ",")
-		credIDs := make([]int64, 0, len(parts))
+		credIDs = make([]int64, 0, len(parts))
 		for _, p := range parts {
 			if id, err := strconv.ParseInt(strings.TrimSpace(p), 10, 64); err == nil {
 				credIDs = append(credIDs, id)
 			}
 		}
+	}
+
+	if status == "open" {
+		orders, err := h.orders.ListOpenByUser(userID, credIDs)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		return c.JSON(orders)
+	}
+
+	if credFilter != "" {
 		if len(credIDs) > 0 {
 			orders, err := h.orders.ListByCredentialIDs(userID, credIDs)
 			if err != nil {

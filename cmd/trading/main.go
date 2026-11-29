@@ -2,7 +2,8 @@
 //
 // Responsibilities:
 //   - REST handlers for portfolio / orders / smart-orders / bots / dca
-//   - Schedulers: smart-orders fallback (30 s), grid-bots (10 s), DCA (5 min), metrics (30 s)
+//   - Schedulers: smart-orders fallback (30 s), grid-bots (10 s), order-status (20 s),
+//     DCA (5 min), metrics (30 s)
 //     (portfolio snapshots belong to the analytics service)
 //   - Subscribes to NATS market.prices.updated → triggers smart-order checks
 //
@@ -88,6 +89,7 @@ func main() {
 	dcaService := services.NewDCAService(dcaBotRepo, orderRepo, portfolioRepo, priceService, enc, notifier, logger)
 
 	syncService := services.NewSyncService(db, enc, logger)
+	orderStatusService := services.NewOrderStatusService(orderRepo, portfolioRepo, enc, logger)
 
 	// Handlers
 	portfolioHandler := handlers.NewPortfolioHandler(portfolioRepo, enc)
@@ -129,6 +131,11 @@ func main() {
 			Name:     "grid-bots",
 			Interval: 10 * time.Second,
 			Fn:       botService.CheckBots,
+		},
+		scheduler.Job{
+			Name:     "order-status",
+			Interval: 20 * time.Second,
+			Fn:       orderStatusService.RefreshOpen,
 		},
 		scheduler.Job{
 			Name:     "dca-bots",

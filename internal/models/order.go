@@ -141,6 +141,45 @@ func (r *OrderRepository) UpdateStatusByExchangeID(credentialID int64, exchangeO
 	return err
 }
 
+// openOrderCond — ордер «висить» на біржі: біржа його прийняла (є exchange_order_id),
+// він ще не виконаний і не скасований, а акаунт не архівовано. Відхилені біржею
+// (rejected, без exchange_order_id) лишаються в БД для історії, але відкритими не є.
+const openOrderCond = ` o.status IN ('new', 'partial')
+	AND o.exchange_order_id IS NOT NULL AND o.exchange_order_id <> ''
+	AND o.archived_at IS NULL`
+
+// ListOpenByUser повертає відкриті ордери користувача; credIDs != nil — лише цих акаунтів.
+func (r *OrderRepository) ListOpenByUser(userID int64, credIDs []int64) ([]Order, error) {
+	orders := make([]Order, 0)
+	if credIDs == nil {
+		err := r.db.Select(&orders,
+			orderSelect+" WHERE c.user_id = ? AND"+openOrderCond+" ORDER BY o.created_at DESC LIMIT 200",
+			userID)
+		return orders, err
+	}
+	if len(credIDs) == 0 {
+		return orders, nil
+	}
+	query, args, err := sqlx.In(
+		orderSelect+" WHERE c.user_id = ? AND o.credential_id IN (?) AND"+openOrderCond+" ORDER BY o.created_at DESC LIMIT 200",
+		userID, credIDs)
+	if err != nil {
+		return nil, err
+	}
+	err = r.db.Select(&orders, r.db.Rebind(query), args...)
+	return orders, err
+}
+
+// ListOpenManual повертає відкриті ручні ордери всіх користувачів (без bot_id) —
+// для фонового оновлення статусів. Ордери ботів оновлює сам бот.
+func (r *OrderRepository) ListOpenManual(limit int) ([]Order, error) {
+	orders := make([]Order, 0)
+	err := r.db.Select(&orders,
+		orderSelect+" WHERE o.bot_id IS NULL AND"+openOrderCond+" ORDER BY o.id LIMIT ?",
+		limit)
+	return orders, err
+}
+
 // MarkFailed зберігає помилку розміщення.
 func (r *OrderRepository) MarkFailed(id int64, errMsg string) error {
 	_, err := r.db.Exec(
