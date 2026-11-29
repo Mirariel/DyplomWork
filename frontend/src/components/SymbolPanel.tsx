@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { createChart, ColorType, CrosshairMode } from 'lightweight-charts'
-import type { IChartApi, ISeriesApi, UTCTimestamp } from 'lightweight-charts'
+import type { IChartApi, ISeriesApi, LogicalRange, UTCTimestamp } from 'lightweight-charts'
 import { TrendingUp, TrendingDown, Star, Search } from 'lucide-react'
 
 type Interval = '1m' | '5m' | '15m' | '1h' | '4h' | '1d'
@@ -46,9 +46,17 @@ interface Kline {
   volume: number
 }
 
-async function fetchKlines(symbol: string, interval: Interval, limit: number): Promise<Kline[]> {
+// Скільки свічок вантажити: перша порція (видно лише останні cfg.limit) і
+// кожна порція історії при прокрутці/віддаленні вліво. Binance — до 1000.
+const INITIAL_LIMIT = 500
+const PAGE_LIMIT = 500
+// Почати довантаження, коли до лівого краю завантажених даних лишилось стільки барів
+const LOAD_THRESHOLD = 30
+
+async function fetchKlines(symbol: string, interval: Interval, limit: number, endTimeMs?: number): Promise<Kline[]> {
+  const end = endTimeMs ? `&endTime=${endTimeMs}` : ''
   const res = await fetch(
-    `https://api.binance.com/api/v3/klines?symbol=${symbol}USDT&interval=${interval}&limit=${limit}`,
+    `https://api.binance.com/api/v3/klines?symbol=${symbol}USDT&interval=${interval}&limit=${limit}${end}`,
   )
   if (!res.ok) throw new Error('Failed to fetch klines')
   const data: [number, string, string, string, string, string][] = await res.json()
@@ -61,6 +69,17 @@ async function fetchKlines(symbol: string, interval: Interval, limit: number): P
     volume: parseFloat(k[5]),
   }))
 }
+
+const toCandle = (k: Kline) => ({
+  time: k.time as UTCTimestamp,
+  open: k.open, high: k.high, low: k.low, close: k.close,
+})
+
+const toVolume = (k: Kline) => ({
+  time: k.time as UTCTimestamp,
+  value: k.volume,
+  color: k.close >= k.open ? '#34d39940' : '#f8717140',
+})
 
 interface Props {
   symbol: string
@@ -80,10 +99,19 @@ export function SymbolPanel({ symbol, onSymbolChange }: Props) {
 
   const cfg = INTERVALS.find((i) => i.key === interval) ?? INTERVALS[3]
 
+  // Усі завантажені свічки (історія + останні), за зростанням часу.
+  // Живуть у ref, бо графік оновлюється імперативно, а не через рендер.
+  const klinesRef = useRef<Kline[]>([])
+  const keyRef = useRef(`${symbol}:${interval}`)
+  const hasMoreRef = useRef(true)
+  const loadingOlderRef = useRef(false)
+  const [loadingOlder, setLoadingOlder] = useState(false)
+
   const { data = [], isLoading, isError } = useQuery({
     queryKey: ['klines-candle', symbol, interval],
-    queryFn: () => fetchKlines(symbol, interval, cfg.limit),
+    queryFn: () => fetchKlines(symbol, interval, INITIAL_LIMIT),
     staleTime: 30_000,
+    refetchInterval: 30_000,
     retry: 1,
   })
 
@@ -135,34 +163,99 @@ export function SymbolPanel({ symbol, onSymbolChange }: Props) {
 
     chartApi.current = chart
 
+    // Прокрутка/віддалення до лівого краю — довантажити старіші свічки
+    const onRange = (range: LogicalRange | null) => {
+      if (range && range.from < LOAD_THRESHOLD) void loadOlderRef.current()
+    }
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onRange)
+
     const ro = new ResizeObserver(() => {
       if (chartRef.current) chart.applyOptions({ width: chartRef.current.clientWidth })
     })
     ro.observe(chartRef.current)
 
     return () => {
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange)
       ro.disconnect()
       chart.remove()
       chartApi.current = null
     }
   }, [])
 
-  // Update data
+  // Новий символ / інтервал — починаємо з чистого графіка
   useEffect(() => {
-    if (!candleSeries.current || !volSeries.current || data.length === 0) return
-    const candles = data.map((k) => ({
-      time: k.time as UTCTimestamp,
-      open: k.open, high: k.high, low: k.low, close: k.close,
-    }))
-    const vols = data.map((k) => ({
-      time: k.time as UTCTimestamp,
-      value: k.volume,
-      color: k.close >= k.open ? '#34d39940' : '#f8717140',
-    }))
-    candleSeries.current.setData(candles)
-    volSeries.current.setData(vols)
-    chartApi.current?.timeScale().fitContent()
+    keyRef.current = `${symbol}:${interval}`
+    klinesRef.current = []
+    hasMoreRef.current = true
+    candleSeries.current?.setData([])
+    volSeries.current?.setData([])
+  }, [symbol, interval])
+
+  // Останні свічки з Binance (перше завантаження і оновлення кожні 30 с)
+  useEffect(() => {
+    const cs = candleSeries.current
+    const vs = volSeries.current
+    if (!cs || !vs || data.length === 0) return
+    const all = klinesRef.current
+
+    if (all.length === 0) {
+      // Перше завантаження: усі 500 свічок, у вікні — останні cfg.limit
+      klinesRef.current = data
+      if (data.length < INITIAL_LIMIT) hasMoreRef.current = false
+      cs.setData(data.map(toCandle))
+      vs.setData(data.map(toVolume))
+      chartApi.current?.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, data.length - cfg.limit),
+        to: data.length - 1 + 2,
+      })
+      return
+    }
+
+    // Оновлення: лише остання (незакрита) і нові свічки, без скидання масштабу
+    const lastTime = all[all.length - 1].time
+    for (const k of data) {
+      if (k.time < lastTime) continue
+      cs.update(toCandle(k))
+      vs.update(toVolume(k))
+      if (k.time === lastTime) all[all.length - 1] = k
+      else all.push(k)
+    }
   }, [data])
+
+  // Довантаження історії (через ref — підписка графіка створюється один раз)
+  const loadOlderRef = useRef<() => Promise<void>>(async () => {})
+  loadOlderRef.current = async () => {
+    const all = klinesRef.current
+    if (loadingOlderRef.current || !hasMoreRef.current || all.length === 0) return
+    const key = keyRef.current
+    const oldest = all[0].time
+    loadingOlderRef.current = true
+    setLoadingOlder(true)
+    try {
+      const older = await fetchKlines(symbol, interval, PAGE_LIMIT, oldest * 1000 - 1)
+      if (key !== keyRef.current) return // символ/інтервал змінились, поки чекали
+      if (older.length < PAGE_LIMIT) hasMoreRef.current = false
+      const fresh = older.filter((k) => k.time < oldest)
+      if (fresh.length === 0) {
+        hasMoreRef.current = false
+        return
+      }
+      const ts = chartApi.current?.timeScale()
+      const range = ts?.getVisibleLogicalRange()
+      klinesRef.current = [...fresh, ...klinesRef.current]
+      candleSeries.current?.setData(klinesRef.current.map(toCandle))
+      volSeries.current?.setData(klinesRef.current.map(toVolume))
+      // Логічні індекси зсунулись на fresh.length — тримаємо той самий вигляд
+      if (ts && range) {
+        ts.setVisibleLogicalRange({ from: range.from + fresh.length, to: range.to + fresh.length })
+      }
+    } catch {
+      // мережа / ліміт Binance — спробуємо при наступній прокрутці
+    } finally {
+      loadingOlderRef.current = false
+      setLoadingOlder(false)
+    }
+  }
 
   const lastCandle = data.at(-1)
   const prevCandle = data.at(-2)
@@ -305,6 +398,11 @@ export function SymbolPanel({ symbol, onSymbolChange }: Props) {
         {isLoading && (
           <div className="absolute inset-0 flex items-center justify-center bg-slate-900/60 z-10 text-slate-400 text-sm">
             Loading…
+          </div>
+        )}
+        {loadingOlder && (
+          <div className="absolute top-2 left-2 z-10 px-2 py-0.5 rounded bg-slate-800/90 text-slate-400 text-xs">
+            Loading history…
           </div>
         )}
         {isError && (
