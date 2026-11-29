@@ -167,7 +167,7 @@ func bybitNormalizeStatus(s string) OrderStatus {
 		return OrderStatusPartial
 	case "Filled":
 		return OrderStatusFilled
-	case "Cancelled", "Deactivated":
+	case "Cancelled", "Deactivated", "PartiallyFilledCanceled":
 		return OrderStatusCancelled
 	case "Rejected":
 		return OrderStatusRejected

@@ -126,6 +126,7 @@ TradeTracker Go — мультибіржовий портфельний трек
 | Futures / spot trades | `GET /api/futures/positions`, `GET /api/spot-trades` (читання з БД) |
 | Smart-order scheduler | Кожні 30 с (fallback); миттєво при NATS `market.prices.updated` |
 | Grid-bot scheduler | Кожні 10 с |
+| Order-status scheduler | Кожні 20 с: статус відкритих ручних ордерів з біржі (`order-status`) |
 | DCA scheduler | Кожні 5 хв |
 | Metrics scheduler | Кожні 30 с: кількість активних ботів і смарт-ордерів |
 | NATS subscribe | `market.prices.updated` → `smartOrderService.CheckAndTrigger()` |

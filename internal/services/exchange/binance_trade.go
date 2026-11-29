@@ -169,7 +169,7 @@ func binanceNormalizeStatus(s string) OrderStatus {
 		return OrderStatusPartial
 	case "FILLED":
 		return OrderStatusFilled
-	case "CANCELED", "CANCELLED", "PENDING_CANCEL", "EXPIRED":
+	case "CANCELED", "CANCELLED", "PENDING_CANCEL", "EXPIRED", "EXPIRED_IN_MATCH":
 		return OrderStatusCancelled
 	case "REJECTED":
 		return OrderStatusRejected

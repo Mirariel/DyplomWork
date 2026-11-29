@@ -135,3 +135,68 @@ func TestOrderRepository_ListByUser(t *testing.T) {
 		t.Errorf("ListByUser filled: got %d, want 1", len(filled))
 	}
 }
+
+// Відкриті — лише прийняті біржею і ще не завершені ордери; відхилені
+// (без exchange_order_id), виконані та скасовані до них не входять.
+func TestOrderRepository_ListOpen(t *testing.T) {
+	truncateAll(t)
+	user := createTestUser(t, "o-open")
+	repo := models.NewOrderRepository(testDB)
+
+	mk := func(exID, status string) int64 {
+		o := newTestOrder(t, user.ID)
+		if err := repo.Create(o); err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		if exID != "" {
+			if err := repo.UpdateStatus(o.ID, exID, status, 0, 0); err != nil {
+				t.Fatalf("UpdateStatus: %v", err)
+			}
+		}
+		return o.ID
+	}
+	openID := mk("EX-OPEN", "new")
+	partialID := mk("EX-PART", "partial")
+	mk("EX-FILLED", "filled")
+	mk("EX-CANC", "cancelled")
+	rejected := mk("", "")
+	if err := repo.MarkFailed(rejected, "API key has no trade permission"); err != nil {
+		t.Fatal(err)
+	}
+	mk("", "") // записаний у БД, але до біржі не дійшов
+
+	ids := func(os []models.Order) map[int64]bool {
+		m := map[int64]bool{}
+		for _, o := range os {
+			m[o.ID] = true
+		}
+		return m
+	}
+	want := map[int64]bool{openID: true, partialID: true}
+
+	got, err := repo.ListOpenByUser(user.ID, nil)
+	if err != nil {
+		t.Fatalf("ListOpenByUser: %v", err)
+	}
+	if g := ids(got); len(g) != 2 || !g[openID] || !g[partialID] {
+		t.Errorf("ListOpenByUser: got %v, want %v", g, want)
+	}
+
+	cred := *newTestOrder(t, user.ID).CredentialID
+	got, err = repo.ListOpenByUser(user.ID, []int64{cred})
+	if err != nil || len(got) != 2 {
+		t.Errorf("ListOpenByUser(cred): got %d orders, err %v", len(got), err)
+	}
+	got, err = repo.ListOpenByUser(user.ID, []int64{cred + 999})
+	if err != nil || len(got) != 0 {
+		t.Errorf("ListOpenByUser(other cred): got %d orders, err %v", len(got), err)
+	}
+
+	manual, err := repo.ListOpenManual(100)
+	if err != nil {
+		t.Fatalf("ListOpenManual: %v", err)
+	}
+	if g := ids(manual); len(g) != 2 || !g[openID] || !g[partialID] {
+		t.Errorf("ListOpenManual: got %v, want %v", g, want)
+	}
+}
