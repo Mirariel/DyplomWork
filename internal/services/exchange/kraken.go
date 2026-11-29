@@ -93,13 +93,13 @@ func (k *Kraken) GetOpenPositions(creds Credentials) ([]Position, error) {
 	var resp struct {
 		Error  []string `json:"error"`
 		Result map[string]struct {
-			Pair     string `json:"pair"`
-			Type     string `json:"type"` // "buy" | "sell"
-			Vol      string `json:"vol"`
-			Cost     string `json:"cost"`
-			Value    string `json:"value"`
-			Net      string `json:"net"`
-			Margin   string `json:"margin"`
+			Pair   string `json:"pair"`
+			Type   string `json:"type"` // "buy" | "sell"
+			Vol    string `json:"vol"`
+			Cost   string `json:"cost"`
+			Value  string `json:"value"`
+			Net    string `json:"net"`
+			Margin string `json:"margin"`
 		} `json:"result"`
 	}
 	if err := k.privatePost("/0/private/OpenPositions", url.Values{}, creds, &resp); err != nil {
@@ -146,14 +146,14 @@ func (k *Kraken) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]Clo
 		Error  []string `json:"error"`
 		Result struct {
 			Trades map[string]struct {
-				Pair      string  `json:"pair"`
-				Time      float64 `json:"time"`
-				Type      string  `json:"type"`
-				Price     string  `json:"price"`
-				Vol       string  `json:"vol"`
-				Cost      string  `json:"cost"`
-				Fee       string  `json:"fee"`
-				Net       string  `json:"net"`
+				Pair  string  `json:"pair"`
+				Time  float64 `json:"time"`
+				Type  string  `json:"type"`
+				Price string  `json:"price"`
+				Vol   string  `json:"vol"`
+				Cost  string  `json:"cost"`
+				Fee   string  `json:"fee"`
+				Net   string  `json:"net"`
 			} `json:"trades"`
 		} `json:"result"`
 	}

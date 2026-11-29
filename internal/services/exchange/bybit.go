@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	bybitBaseURL   = "https://api.bybit.com"
+	bybitBaseURL    = "https://api.bybit.com"
 	bybitRecvWindow = "5000"
 )
 
@@ -30,9 +30,9 @@ func bybitSign(ts, apiKey, apiSecret, params string) string {
 
 func (by *Bybit) authHeaders(ts, apiKey, apiSecret, params string) map[string]string {
 	return map[string]string{
-		"X-BAPI-API-KEY":    apiKey,
-		"X-BAPI-SIGN":       bybitSign(ts, apiKey, apiSecret, params),
-		"X-BAPI-TIMESTAMP":  ts,
+		"X-BAPI-API-KEY":     apiKey,
+		"X-BAPI-SIGN":        bybitSign(ts, apiKey, apiSecret, params),
+		"X-BAPI-TIMESTAMP":   ts,
 		"X-BAPI-RECV-WINDOW": bybitRecvWindow,
 	}
 }

@@ -27,16 +27,16 @@ func (b *Binance) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOr
 	params.Set("signature", hmacSHA256(creds.APISecret, signed))
 
 	var resp struct {
-		OrderId      int64   `json:"orderId"`
-		Symbol       string  `json:"symbol"`
-		Side         string  `json:"side"`
-		Type         string  `json:"type"`
-		Status       string  `json:"status"`
-		OrigQty      string  `json:"origQty"`
-		Price        string  `json:"price"`
-		ExecutedQty  string  `json:"executedQty"`
-		Code         int     `json:"code"`
-		Msg          string  `json:"msg"`
+		OrderId     int64  `json:"orderId"`
+		Symbol      string `json:"symbol"`
+		Side        string `json:"side"`
+		Type        string `json:"type"`
+		Status      string `json:"status"`
+		OrigQty     string `json:"origQty"`
+		Price       string `json:"price"`
+		ExecutedQty string `json:"executedQty"`
+		Code        int    `json:"code"`
+		Msg         string `json:"msg"`
 	}
 
 	endpoint := binanceOrderURL(req.Category)

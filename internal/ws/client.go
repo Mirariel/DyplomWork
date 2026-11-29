@@ -22,7 +22,7 @@ type Client struct {
 	hub       *Hub
 	conn      *websocket.Conn
 	send      chan []byte
-	userID    int64  // 0 до авторизації
+	userID    int64 // 0 до авторизації
 	jwtSecret string
 	logger    *slog.Logger
 }

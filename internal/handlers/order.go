@@ -146,29 +146,29 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 	credID := req.CredentialID
 	dbOrder := &models.Order{
 		ClientOrderID: &clientOrderID,
-		UserID:       userID,
-		CredentialID: &credID,
-		Exchange:     exchangeName,
-		Symbol:       req.Symbol,
-		Side:         req.Side,
-		Type:         req.Type,
-		Category:     req.Category,
-		Leverage:     models.NewNullLeverage(leverage),
-		Quantity:     quantity,
-		Price:        req.Price,
-		Status:       "new",
+		UserID:        userID,
+		CredentialID:  &credID,
+		Exchange:      exchangeName,
+		Symbol:        req.Symbol,
+		Side:          req.Side,
+		Type:          req.Type,
+		Category:      req.Category,
+		Leverage:      models.NewNullLeverage(leverage),
+		Quantity:      quantity,
+		Price:         req.Price,
+		Status:        "new",
 	}
 	if err := h.orders.Create(dbOrder); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "db error"})
 	}
 
 	placed, err := trader.PlaceOrder(creds, exchange.PlaceOrderRequest{
-		Symbol:   req.Symbol,
-		Side:     exchange.OrderSide(req.Side),
-		Type:     exchange.OrderType(req.Type),
-		Category: exchange.OrderCategory(req.Category),
-		Quantity: quantity,
-		Price:    req.Price,
+		Symbol:        req.Symbol,
+		Side:          exchange.OrderSide(req.Side),
+		Type:          exchange.OrderType(req.Type),
+		Category:      exchange.OrderCategory(req.Category),
+		Quantity:      quantity,
+		Price:         req.Price,
 		ClientOrderID: clientOrderID,
 	})
 	if err != nil {

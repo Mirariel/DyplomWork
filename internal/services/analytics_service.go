@@ -15,7 +15,7 @@ import (
 
 // AnalyticsService — генерує portfolio snapshots, статистику торгівлі та arbitrage сканер.
 //
-// TakeAllSnapshots — викликати щогодини через scheduler.
+// TakeAllSnapshots викликає планувальник сервісу analytics (щохвилини).
 // Snapshot розраховується з live-цін кешу (PriceService), fallback → DB current_price.
 type AnalyticsService struct {
 	db        *sqlx.DB
@@ -146,7 +146,7 @@ type TradeSummary struct {
 	TotalTrades      int     `json:"total_trades"`
 	WinningTrades    int     `json:"winning_trades"`
 	LosingTrades     int     `json:"losing_trades"`
-	Winrate          float64 `json:"winrate"`            // відсоток
+	Winrate          float64 `json:"winrate"` // відсоток
 	TotalRealizedPnl float64 `json:"total_realized_pnl"`
 	AvgPnl           float64 `json:"avg_pnl"`
 	BestTrade        float64 `json:"best_trade"`

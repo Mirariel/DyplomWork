@@ -2,7 +2,8 @@
 //
 // Responsibilities:
 //   - REST handlers for portfolio / orders / smart-orders / bots / dca
-//   - Schedulers: grid-bots (10 s), DCA (5 min), portfolio snapshots (1 h)
+//   - Schedulers: smart-orders fallback (30 s), grid-bots (10 s), DCA (5 min), metrics (30 s)
+//     (portfolio snapshots belong to the analytics service)
 //   - Subscribes to NATS market.prices.updated → triggers smart-order checks
 //
 // Auth: trusts X-Internal-User-ID header set by api-gateway (InternalAuth middleware).
@@ -29,8 +30,8 @@ import (
 	"github.com/okochadmytro/tradetracker/internal/handlers"
 	"github.com/okochadmytro/tradetracker/internal/metrics"
 	"github.com/okochadmytro/tradetracker/internal/middleware"
-	natspkg "github.com/okochadmytro/tradetracker/internal/nats"
 	"github.com/okochadmytro/tradetracker/internal/models"
+	natspkg "github.com/okochadmytro/tradetracker/internal/nats"
 	"github.com/okochadmytro/tradetracker/internal/notify"
 	"github.com/okochadmytro/tradetracker/internal/scheduler"
 	"github.com/okochadmytro/tradetracker/internal/services"
@@ -71,39 +72,37 @@ func main() {
 	}
 
 	// Repositories
-	portfolioRepo    := models.NewPortfolioRepository(db)
-	orderRepo        := models.NewOrderRepository(db)
-	smartOrderRepo   := models.NewSmartOrderRepository(db)
-	botRepo          := models.NewBotRepository(db)
-	snapshotRepo     := models.NewSnapshotRepository(db)
-	dcaBotRepo       := models.NewDCABotRepository(db)
-	tradeRepo        := models.NewTradeRepository(db)
-	credGroupRepo    := models.NewCredentialGroupRepository(db)
+	portfolioRepo := models.NewPortfolioRepository(db)
+	orderRepo := models.NewOrderRepository(db)
+	smartOrderRepo := models.NewSmartOrderRepository(db)
+	botRepo := models.NewBotRepository(db)
+	dcaBotRepo := models.NewDCABotRepository(db)
+	tradeRepo := models.NewTradeRepository(db)
+	credGroupRepo := models.NewCredentialGroupRepository(db)
 
-	notifier    := notify.New(cfg.TelegramToken, cfg.TelegramChatID, logger)
+	notifier := notify.New(cfg.TelegramToken, cfg.TelegramChatID, logger)
 	priceService := services.NewPriceService(db, priceStore, logger)
 
 	smartOrderService := services.NewSmartOrderService(db, smartOrderRepo, orderRepo, portfolioRepo, priceService, enc, notifier, logger)
-	botService        := services.NewBotService(botRepo, orderRepo, portfolioRepo, enc, logger)
-	analyticsService  := services.NewAnalyticsService(db, snapshotRepo, priceService, logger)
-	dcaService        := services.NewDCAService(dcaBotRepo, orderRepo, portfolioRepo, priceService, enc, notifier, logger)
+	botService := services.NewBotService(botRepo, orderRepo, portfolioRepo, enc, logger)
+	dcaService := services.NewDCAService(dcaBotRepo, orderRepo, portfolioRepo, priceService, enc, notifier, logger)
 
 	syncService := services.NewSyncService(db, enc, logger)
 
 	// Handlers
-	portfolioHandler  := handlers.NewPortfolioHandler(portfolioRepo, enc)
+	portfolioHandler := handlers.NewPortfolioHandler(portfolioRepo, enc)
 	portfolioHandler.SetCredentialHook(func(userID int64) {
 		if err := syncService.SyncPositions(userID); err != nil {
 			logger.Error("auto-discovery: positions sync failed", "user_id", userID, "error", err)
 		}
 	})
-	orderHandler      := handlers.NewOrderHandler(orderRepo, portfolioRepo, enc, logger)
+	orderHandler := handlers.NewOrderHandler(orderRepo, portfolioRepo, enc, logger)
 	smartOrderHandler := handlers.NewSmartOrderHandler(smartOrderRepo, portfolioRepo, enc)
-	botHandler        := handlers.NewBotHandler(botRepo, botService, priceService)
-	dcaHandler        := handlers.NewDCAHandler(dcaBotRepo, dcaService)
-	futuresHandler    := handlers.NewFuturesHandler(portfolioRepo)
+	botHandler := handlers.NewBotHandler(botRepo, botService, priceService)
+	dcaHandler := handlers.NewDCAHandler(dcaBotRepo, dcaService)
+	futuresHandler := handlers.NewFuturesHandler(portfolioRepo)
 	spotTradesHandler := handlers.NewSpotTradesHandler(tradeRepo)
-	credGroupHandler  := handlers.NewCredentialGroupHandler(credGroupRepo)
+	credGroupHandler := handlers.NewCredentialGroupHandler(credGroupRepo)
 
 	// ── NATS: subscribe to price updates → trigger smart-order checks ─────────
 	bus, err := natspkg.Connect(cfg.NatsURL, logger)
@@ -132,11 +131,6 @@ func main() {
 			Fn:       botService.CheckBots,
 		},
 		scheduler.Job{
-			Name:     "portfolio-snapshots",
-			Interval: 1 * time.Hour,
-			Fn:       analyticsService.TakeAllSnapshots,
-		},
-		scheduler.Job{
 			Name:     "dca-bots",
 			Interval: 5 * time.Minute,
 			Fn:       dcaService.CheckAndBuy,
@@ -145,13 +139,25 @@ func main() {
 			Name:     "metrics-update",
 			Interval: 30 * time.Second,
 			Fn: func(_ context.Context) {
-				var runningBots, runningDCA, activeSO int64
-				_ = db.Get(&runningBots, `SELECT COUNT(*) FROM bots WHERE status = 'running' AND bot_type = 'grid'`)
-				_ = db.Get(&runningDCA, `SELECT COUNT(*) FROM bots WHERE status = 'running' AND bot_type = 'dca'`)
-				_ = db.Get(&activeSO, `SELECT COUNT(*) FROM smart_orders WHERE status = 'active'`)
-				metrics.ActiveGridBots.Set(float64(runningBots))
-				metrics.ActiveDCABots.Set(float64(runningDCA))
-				metrics.ActiveSmartOrders.Set(float64(activeSO))
+				// Gauge оновлюється лише після успішного запиту: при помилці БД
+				// лишається попереднє значення, а не хибний нуль.
+				gauges := []struct {
+					name  string
+					query string
+					set   func(float64)
+				}{
+					{"grid_bots", `SELECT COUNT(*) FROM bots WHERE status = 'running' AND bot_type = 'grid'`, metrics.ActiveGridBots.Set},
+					{"dca_bots", `SELECT COUNT(*) FROM bots WHERE status = 'running' AND bot_type = 'dca'`, metrics.ActiveDCABots.Set},
+					{"smart_orders", `SELECT COUNT(*) FROM smart_orders WHERE status = 'active'`, metrics.ActiveSmartOrders.Set},
+				}
+				for _, g := range gauges {
+					var n int64
+					if err := db.Get(&n, g.query); err != nil {
+						logger.Warn("metrics-update: query failed", "gauge", g.name, "error", err)
+						continue
+					}
+					g.set(float64(n))
+				}
 			},
 		},
 	)
@@ -192,49 +198,49 @@ func main() {
 
 	// Portfolio
 	portfolio := api.Group("/portfolio")
-	portfolio.Get("/",            portfolioHandler.GetPortfolio)
-	portfolio.Get("/history",     portfolioHandler.GetHistory)
+	portfolio.Get("/", portfolioHandler.GetPortfolio)
+	portfolio.Get("/history", portfolioHandler.GetHistory)
 	portfolio.Get("/credentials", portfolioHandler.GetCredentials)
 	portfolio.Post("/credentials", portfolioHandler.AddCredential)
 	portfolio.Delete("/credentials/:id", portfolioHandler.DeleteCredential)
 
-	api.Patch("/positions/:id/comment",         portfolioHandler.UpdatePositionComment)
-	api.Patch("/history/:id/comment",           portfolioHandler.UpdateHistoryComment)
-	api.Patch("/portfolio/assets/:id/price",    portfolioHandler.UpdateAssetPrice)
+	api.Patch("/positions/:id/comment", portfolioHandler.UpdatePositionComment)
+	api.Patch("/history/:id/comment", portfolioHandler.UpdateHistoryComment)
+	api.Patch("/portfolio/assets/:id/price", portfolioHandler.UpdateAssetPrice)
 
 	// Orders
-	api.Post("/orders",      orderHandler.PlaceOrder)
-	api.Get("/orders",       orderHandler.ListOrders)
-	api.Get("/orders/:id",   orderHandler.GetOrder)
+	api.Post("/orders", orderHandler.PlaceOrder)
+	api.Get("/orders", orderHandler.ListOrders)
+	api.Get("/orders/:id", orderHandler.GetOrder)
 	api.Delete("/orders/:id", orderHandler.CancelOrder)
 
 	// Smart Orders
-	api.Post("/smart-orders",      smartOrderHandler.Create)
-	api.Get("/smart-orders",       smartOrderHandler.List)
-	api.Get("/smart-orders/:id",   smartOrderHandler.Get)
+	api.Post("/smart-orders", smartOrderHandler.Create)
+	api.Get("/smart-orders", smartOrderHandler.List)
+	api.Get("/smart-orders/:id", smartOrderHandler.Get)
 	api.Delete("/smart-orders/:id", smartOrderHandler.Cancel)
 
 	// Credential Groups
-	api.Post("/credential-groups",              credGroupHandler.Create)
-	api.Get("/credential-groups",               credGroupHandler.List)
-	api.Delete("/credential-groups/:id",        credGroupHandler.Delete)
-	api.Put("/credential-groups/:id/members",   credGroupHandler.SetMembers)
+	api.Post("/credential-groups", credGroupHandler.Create)
+	api.Get("/credential-groups", credGroupHandler.List)
+	api.Delete("/credential-groups/:id", credGroupHandler.Delete)
+	api.Put("/credential-groups/:id/members", credGroupHandler.SetMembers)
 
 	// Grid Bots
-	api.Post("/bots",          botHandler.Create)
-	api.Get("/bots",           botHandler.List)
-	api.Get("/bots/:id",       botHandler.Get)
+	api.Post("/bots", botHandler.Create)
+	api.Get("/bots", botHandler.List)
+	api.Get("/bots/:id", botHandler.Get)
 	api.Post("/bots/:id/start", botHandler.Start)
-	api.Post("/bots/:id/stop",  botHandler.Stop)
-	api.Delete("/bots/:id",    botHandler.Delete)
+	api.Post("/bots/:id/stop", botHandler.Stop)
+	api.Delete("/bots/:id", botHandler.Delete)
 
 	// DCA Bots
-	api.Post("/dca",           dcaHandler.Create)
-	api.Get("/dca",            dcaHandler.List)
-	api.Get("/dca/:id",        dcaHandler.Get)
+	api.Post("/dca", dcaHandler.Create)
+	api.Get("/dca", dcaHandler.List)
+	api.Get("/dca/:id", dcaHandler.Get)
 	api.Post("/dca/:id/start", dcaHandler.Start)
-	api.Post("/dca/:id/stop",  dcaHandler.Stop)
-	api.Delete("/dca/:id",     dcaHandler.Delete)
+	api.Post("/dca/:id/stop", dcaHandler.Stop)
+	api.Delete("/dca/:id", dcaHandler.Delete)
 
 	// Futures Positions
 	api.Get("/futures/positions", futuresHandler.GetPositions)

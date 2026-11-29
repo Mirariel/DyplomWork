@@ -214,17 +214,17 @@ func (o *OKX) GetOpenPositions(creds Credentials) ([]Position, error) {
 	var resp struct {
 		Code string `json:"code"`
 		Data []struct {
-			InstId    string `json:"instId"`
-			PosSide   string `json:"posSide"`
-			Pos       string `json:"pos"`
-			AvgPx     string `json:"avgPx"`
-			MarkPx    string `json:"markPx"`
-			Upl       string `json:"upl"`
-			Lever     string `json:"lever"`
-			MgnMode   string `json:"mgnMode"`
-			LiqPx     string `json:"liqPx"`
-			Margin    string `json:"margin"`
-			Imr       string `json:"imr"`
+			InstId      string `json:"instId"`
+			PosSide     string `json:"posSide"`
+			Pos         string `json:"pos"`
+			AvgPx       string `json:"avgPx"`
+			MarkPx      string `json:"markPx"`
+			Upl         string `json:"upl"`
+			Lever       string `json:"lever"`
+			MgnMode     string `json:"mgnMode"`
+			LiqPx       string `json:"liqPx"`
+			Margin      string `json:"margin"`
+			Imr         string `json:"imr"`
 			NotionalUsd string `json:"notionalUsd"`
 		} `json:"data"`
 	}

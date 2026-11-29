@@ -1,8 +1,6 @@
-run:
-	go run ./cmd/server/...
-
+# Зібрати всі бінарники cmd/* у bin/ (сервіси запускаються окремо, див. docs/getting-started.md)
 build:
-	go build -o bin/server ./cmd/server/...
+	go build -o bin/ ./cmd/...
 
 tidy:
 	go mod tidy
@@ -46,7 +44,7 @@ backend-redeploy:
 	docker compose build api-gateway market-data trading analytics
 	docker compose up -d --force-recreate --no-deps api-gateway market-data trading analytics
 
-.PHONY: run build tidy test \
+.PHONY: build tidy test \
         docker-up docker-down docker-logs docker-reset \
         migrate-up migrate-down migrate-version migrate-force \
         frontend-redeploy backend-redeploy

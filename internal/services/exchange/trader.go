@@ -79,15 +79,15 @@ type CancelOrderRequest struct {
 
 // PlacedOrder — результат розміщення або стан ордеру.
 type PlacedOrder struct {
-	OrderID   string      // ID ордеру на біржі
-	Symbol    string      // базовий символ
+	OrderID   string // ID ордеру на біржі
+	Symbol    string // базовий символ
 	Side      OrderSide
 	Type      OrderType
 	Category  OrderCategory
 	Quantity  float64
-	Price     float64     // ціна з ордеру (для market — 0 або avg fill price)
-	FilledQty float64     // вже виконана кількість
-	AvgPrice  float64     // середня ціна виконання
+	Price     float64 // ціна з ордеру (для market — 0 або avg fill price)
+	FilledQty float64 // вже виконана кількість
+	AvgPrice  float64 // середня ціна виконання
 	Status    OrderStatus
 }
 

@@ -503,14 +503,14 @@ func (s *SyncService) processSpotTrades(c credWithKeys, trades []exchange.SpotTr
 			continue
 		}
 		ok, err := s.tradeRepo.InsertImported(&models.Trade{
-			CredentialID:   c.cred.ID,
-			MarketID:       marketID,
-			Side:           t.Side,
-			ExecutionPrice: t.Price,
-			ExecutedQty:    t.Quantity,
-			Fee:            t.Fee,
-			FeeAsset:       t.FeeAsset,
-			ExecutedAt:     time.UnixMilli(t.TradedAt).UTC(),
+			CredentialID:    c.cred.ID,
+			MarketID:        marketID,
+			Side:            t.Side,
+			ExecutionPrice:  t.Price,
+			ExecutedQty:     t.Quantity,
+			Fee:             t.Fee,
+			FeeAsset:        t.FeeAsset,
+			ExecutedAt:      time.UnixMilli(t.TradedAt).UTC(),
 			ExchangeTradeID: nonEmpty(t.ExchangeTradeID),
 		}, t.ExchangeOrderID)
 		if err == nil && ok {

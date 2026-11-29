@@ -62,13 +62,14 @@ func main() {
 		logger.Info("analytics: no Redis — snapshots use DB current_price")
 	}
 
-	snapshotRepo     := models.NewSnapshotRepository(db)
+	snapshotRepo := models.NewSnapshotRepository(db)
 	analyticsService := services.NewAnalyticsService(db, snapshotRepo, priceService, logger)
 	analyticsHandler := handlers.NewAnalyticsHandler(analyticsService, snapshotRepo)
-	aiHandler        := handlers.NewAIHandler(db, cfg.AnthropicKey)
+	aiHandler := handlers.NewAIHandler(db, cfg.AnthropicKey)
 
 	// ── Snapshot scheduler ────────────────────────────────────────────────────
-	// Записує snapshot вартості портфеля кожну годину.
+	// Записує snapshot вартості портфеля щохвилини (графік вартості на сторінці Analytics).
+	// Це єдиний планувальник знімків: trading їх не пише.
 	// При першому запуску — одразу, без очікування першого тіку.
 	ctx, cancel := context.WithCancel(context.Background())
 	sched := scheduler.New(logger)
@@ -100,10 +101,10 @@ func main() {
 
 	api := app.Group("/api", middleware.InternalAuth())
 	analyticsGroup := api.Group("/analytics")
-	analyticsGroup.Get("/summary",   analyticsHandler.Summary)
-	analyticsGroup.Get("/coins",     analyticsHandler.Coins)
+	analyticsGroup.Get("/summary", analyticsHandler.Summary)
+	analyticsGroup.Get("/coins", analyticsHandler.Coins)
 	analyticsGroup.Get("/snapshots", analyticsHandler.Snapshots)
-	analyticsGroup.Get("/chart",     analyticsHandler.Chart)
+	analyticsGroup.Get("/chart", analyticsHandler.Chart)
 	analyticsGroup.Post("/snapshot", analyticsHandler.TakeSnapshot)
 	analyticsGroup.Get("/arbitrage", analyticsHandler.Arbitrage)
 
