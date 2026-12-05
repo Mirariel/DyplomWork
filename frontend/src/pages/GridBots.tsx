@@ -254,6 +254,15 @@ function BotCard({ bot }: { bot: Bot }) {
               {fmt$(bot.total_profit)}
             </span>
           </div>
+          {bot.error_message && (
+            <p
+              className={`mt-1 text-xs break-words ${
+                bot.status === 'error' ? 'text-red-400' : 'text-amber-400'
+              }`}
+            >
+              {bot.error_message}
+            </p>
+          )}
         </div>
 
         {/* Actions */}
@@ -312,16 +321,17 @@ function BotCard({ bot }: { bot: Bot }) {
                     <th className="px-4 py-2 text-left font-medium">Level</th>
                     <th className="px-4 py-2 text-left font-medium">Price</th>
                     <th className="px-4 py-2 text-left font-medium">Side</th>
+                    <th className="px-4 py-2 text-left font-medium">Bought at</th>
                     <th className="px-4 py-2 text-left font-medium">Status</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {botDetail.grid_levels.map((gl, i) => (
+                  {botDetail.grid_levels.map((gl) => (
                     <tr
                       key={gl.id}
                       className="border-b border-slate-700/50 hover:bg-slate-700/30 transition-colors"
                     >
-                      <td className="px-4 py-2 text-slate-500">#{i + 1}</td>
+                      <td className="px-4 py-2 text-slate-500">#{gl.level}</td>
                       <td className="px-4 py-2 text-slate-300">{fmt$(gl.price)}</td>
                       <td className="px-4 py-2">
                         <span
@@ -334,7 +344,17 @@ function BotCard({ bot }: { bot: Bot }) {
                           {gl.side.toUpperCase()}
                         </span>
                       </td>
-                      <td className="px-4 py-2 text-slate-400 capitalize">{gl.status}</td>
+                      <td className="px-4 py-2 text-slate-400">
+                        {gl.entry_price ? fmt$(gl.entry_price) : '—'}
+                      </td>
+                      <td className="px-4 py-2 text-slate-400">
+                        <span className="capitalize">{gl.status}</span>
+                        {gl.status === 'pending' && gl.attempts > 0 && (
+                          <span className="ml-1 text-amber-400" title={gl.last_error}>
+                            (retry {gl.attempts})
+                          </span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

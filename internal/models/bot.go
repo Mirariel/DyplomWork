@@ -38,9 +38,12 @@ type BotGrid struct {
 	BotID           int64      `db:"bot_id"            json:"bot_id"`
 	Level           int        `db:"level"             json:"level"`
 	Price           float64    `db:"price"             json:"price"`
+	EntryPrice      *float64   `db:"entry_price"       json:"entry_price,omitempty"` // sell: ціна купівлі, з якої він виставлений
 	Side            string     `db:"side"              json:"side"`
 	ExchangeOrderID *string    `db:"exchange_order_id" json:"exchange_order_id,omitempty"`
 	Status          string     `db:"status"            json:"status"`
+	Attempts        int        `db:"attempts"          json:"attempts"`
+	LastError       *string    `db:"last_error"        json:"last_error,omitempty"`
 	FilledAt        *time.Time `db:"filled_at"         json:"filled_at,omitempty"`
 	CreatedAt       time.Time  `db:"created_at"        json:"created_at"`
 	UpdatedAt       time.Time  `db:"updated_at"        json:"updated_at"`
@@ -56,7 +59,7 @@ const gridBotSelect = `
 	JOIN api_credentials c  ON c.id = b.credential_id
 	JOIN markets m          ON m.id = b.market_id`
 
-const botGridColumns = `id, bot_id, level, price, side, exchange_order_id, status, filled_at, created_at, updated_at`
+const botGridColumns = `id, bot_id, level, price, entry_price, side, exchange_order_id, status, attempts, last_error, filled_at, created_at, updated_at`
 
 // BotRepository — DB-операції для grid-ботів.
 type BotRepository struct {
@@ -153,9 +156,9 @@ func (r *BotRepository) AddProfit(id int64, profit float64) error {
 func (r *BotRepository) CreateGrids(grids []BotGrid) error {
 	for i := range grids {
 		res, err := r.db.Exec(`
-			INSERT INTO bot_grids (bot_id, level, price, side, exchange_order_id, status)
-			VALUES (?, ?, ?, ?, ?, ?)`,
-			grids[i].BotID, grids[i].Level, grids[i].Price,
+			INSERT INTO bot_grids (bot_id, level, price, entry_price, side, exchange_order_id, status)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			grids[i].BotID, grids[i].Level, grids[i].Price, grids[i].EntryPrice,
 			grids[i].Side, grids[i].ExchangeOrderID, grids[i].Status,
 		)
 		if err != nil {
@@ -195,6 +198,51 @@ func (r *BotRepository) UpdateGrid(id int64, exchangeOrderID, status string) err
 		WHERE id = ?`,
 		exchangeOrderID, status, status, id,
 	)
+	return err
+}
+
+// ListRetryGrids — рівні в статусі pending (ордер не виставлено), остання спроба
+// яких була щонайменше retryAfterSec секунд тому.
+func (r *BotRepository) ListRetryGrids(botID int64, retryAfterSec int) ([]BotGrid, error) {
+	grids := make([]BotGrid, 0)
+	err := r.db.Select(&grids,
+		"SELECT "+botGridColumns+` FROM bot_grids
+		 WHERE bot_id = ? AND status = 'pending' AND updated_at <= NOW() - INTERVAL ? SECOND
+		 ORDER BY level`,
+		botID, retryAfterSec)
+	return grids, err
+}
+
+// MarkGridAttemptFailed — спроба виставити ордер рівня не вдалася.
+func (r *BotRepository) MarkGridAttemptFailed(id int64, errMsg string) error {
+	if len(errMsg) > 500 {
+		errMsg = errMsg[:500]
+	}
+	_, err := r.db.Exec(
+		"UPDATE bot_grids SET attempts = attempts + 1, last_error = ?, updated_at = NOW() WHERE id = ?",
+		errMsg, id)
+	return err
+}
+
+// SetGridStatus змінює лише статус рівня (напр. pending → cancelled після ліміту спроб).
+func (r *BotRepository) SetGridStatus(id int64, status string) error {
+	_, err := r.db.Exec("UPDATE bot_grids SET status = ? WHERE id = ?", status, id)
+	return err
+}
+
+// HasActiveGrid — чи є на рівні ордер, що чекає (pending) або висить на біржі (open).
+func (r *BotRepository) HasActiveGrid(botID int64, level int) (bool, error) {
+	var n int
+	err := r.db.Get(&n,
+		"SELECT COUNT(*) FROM bot_grids WHERE bot_id = ? AND level = ? AND status IN ('pending','open')",
+		botID, level)
+	return n > 0, err
+}
+
+// SetErrorMessage — попередження для користувача, статус бота не змінюється
+// (напр. рівень сітки не вдалося виставити). nil очищає.
+func (r *BotRepository) SetErrorMessage(id int64, msg *string) error {
+	_, err := r.db.Exec("UPDATE bots SET error_message = ? WHERE id = ?", msg, id)
 	return err
 }
 
