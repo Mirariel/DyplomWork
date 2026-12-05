@@ -6,21 +6,24 @@
 
 ## Інтерфейси
 
+Усі методи з мережею приймають `ctx` першим параметром (P-060): зупинка сервісу чи клієнт,
+що пішов, переривають запит і паузи між повторами після 429.
+
 ### Exchange (базовий)
 ```go
 type Exchange interface {
     Name() string
-    GetBalances(creds Credentials) ([]Balance, error)
-    GetOpenPositions(creds Credentials) ([]Position, error)
-    GetClosedTrades(creds Credentials, startMs, endMs int64) ([]ClosedTrade, error)
-    GetPrices(symbols []string) (map[string]float64, error)
+    GetBalances(ctx context.Context, creds Credentials) ([]Balance, error)
+    GetOpenPositions(ctx context.Context, creds Credentials) ([]Position, error)
+    GetClosedTrades(ctx context.Context, creds Credentials, startMs, endMs int64) ([]ClosedTrade, error)
+    GetPrices(ctx context.Context, symbols []string) (map[string]float64, error)
 }
 ```
 
 ### SpotTrader (опціональний — Binance, OKX, Bybit)
 ```go
 type SpotTrader interface {
-    GetRecentTrades(creds Credentials, startMs, endMs int64) ([]SpotTrade, error)
+    GetRecentTrades(ctx context.Context, creds Credentials, startMs, endMs int64) ([]SpotTrade, error)
 }
 // Перевірка: if st, ok := ex.(exchange.SpotTrader); ok { ... }
 ```
@@ -28,9 +31,9 @@ type SpotTrader interface {
 ### Trader (опціональний — Binance, OKX, Bybit)
 ```go
 type Trader interface {
-    PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOrder, error)
-    CancelOrder(creds Credentials, req CancelOrderRequest) error
-    GetOrderStatus(creds Credentials, req CancelOrderRequest) (PlacedOrder, error)
+    PlaceOrder(ctx context.Context, creds Credentials, req PlaceOrderRequest) (PlacedOrder, error)
+    CancelOrder(ctx context.Context, creds Credentials, req CancelOrderRequest) error
+    GetOrderStatus(ctx context.Context, creds Credentials, req CancelOrderRequest) (PlacedOrder, error)
 }
 ```
 
@@ -96,8 +99,14 @@ type Credentials struct {
     APIKey     string
     APISecret  string
     Passphrase string  // OKX і KuCoin
+    Demo       bool    // ключ Demo Trading: підписані запити — на демо-сервер біржі
 }
 ```
+
+**Demo Trading** (`api_credentials.is_demo`, лише Binance, OKX, Bybit): запити з ключем ідуть на
+демо-сервери — Binance `demo-api.binance.com` / `demo-fapi.binance.com`, Bybit `api-demo.bybit.com`,
+OKX — той самий сервер із заголовком `x-simulated-trading: 1` (`demo.go`). Публічні дані (ціни,
+правила інструментів, ctVal) беруться з основних серверів.
 
 ### ClosedTrade
 ```go
