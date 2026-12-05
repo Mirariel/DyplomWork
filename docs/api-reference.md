@@ -4,11 +4,12 @@ Base URL: `http://localhost:8080`
 
 ## Автентифікація
 
-JWT токен передається двома способами:
-- **Header:** `Authorization: Bearer <token>`
-- **Cookie:** `token=<token>` (встановлюється при логіні)
+JWT живе **30 днів** і передається в **httpOnly cookie `token`** (`SameSite=Strict`, `Path=/`,
+`Secure` за HTTPS). Cookie ставлять register і login, стирає logout. У тілі відповіді
+токена немає: JavaScript сторінки його не бачить, тож XSS не може його вкрасти.
 
-Токен живе **24 години**. Після логіну повертається в тілі відповіді та Cookie.
+Для скриптів і тестів працює й заголовок `Authorization: Bearer <token>` (значення cookie).
+`JWT_SECRET` — щонайменше 32 символи і не шаблон, інакше api-gateway не стартує (P-056).
 
 ---
 
@@ -28,12 +29,9 @@ JWT токен передається двома способами:
 }
 ```
 
-**Відповідь 201:**
+**Відповідь 201** (+ `Set-Cookie: token=...; HttpOnly; SameSite=Strict`):
 ```json
-{
-  "token": "eyJ...",
-  "user": { "id": 1, "username": "alice", "email": "alice@example.com" }
-}
+{ "user": { "id": 1, "username": "alice", "email": "alice@example.com" } }
 ```
 
 **Помилки:** 409 (email/username вже зайнятий), 422 (валідація)
@@ -48,9 +46,9 @@ JWT токен передається двома способами:
 
 `login` — email або username.
 
-**Відповідь 200:**
+**Відповідь 200** (+ `Set-Cookie: token=...`):
 ```json
-{ "token": "eyJ...", "user": { "id": 1, "username": "alice" } }
+{ "user": { "id": 1, "username": "alice", "email": "alice@example.com" } }
 ```
 
 **Помилки:** 401 `invalid credentials` (невірний логін або пароль), 422 (порожні поля)
@@ -58,7 +56,7 @@ JWT токен передається двома способами:
 ---
 
 ### POST /api/auth/logout
-Очищає cookie `token`. Відповідь 200: `{"message": "logged out"}`.
+Стирає cookie `token` (ті самі атрибути, що й при вході). Відповідь 200: `{"status": "ok"}`.
 
 ---
 
@@ -138,6 +136,7 @@ Prometheus метрики (text/plain format).
   "label": "Main account",
   "api_key_hint": "abcd••••uvwx",
   "has_passphrase": false,
+  "is_demo": false,
   "is_active": true,
   "last_sync_at": "2026-06-21T10:00:00Z",
   "last_sync_error": null,
@@ -146,6 +145,7 @@ Prometheus метрики (text/plain format).
 ```
 
 `has_passphrase` — `true`, якщо для ключа збережено passphrase (OKX).
+`is_demo` — ключ Demo Trading (див. нижче).
 
 ---
 
@@ -157,12 +157,18 @@ Prometheus метрики (text/plain format).
   "label":      "Main account",
   "api_key":    "your-api-key-min-16-chars",
   "api_secret": "your-api-secret-min-16-chars",
-  "passphrase": ""
+  "passphrase": "",
+  "is_demo":    false
 }
 ```
 `label` — довільна мітка для зручності (необов'язкове).
 `passphrase` обов'язковий тільки для OKX і KuCoin.
 `api_key` та `api_secret` — мінімум 16 символів.
+`is_demo: true` — ключ, створений у режимі **Demo Trading** біржі (лише binance, okx, bybit;
+інакше **422**). Запити з ключем (баланси, позиції, ордери) йдуть на демо-сервер біржі з
+віртуальним балансом: Binance `demo-api` / `demo-fapi.binance.com`, Bybit `api-demo.bybit.com`,
+OKX — заголовок `x-simulated-trading: 1`. Публічні дані (ціни, правила інструментів) — з
+основних серверів.
 
 **Відповідь 201:** щойно створений запис; `api_key_hint` = перші 4 + `••••` + останні 4 символи ключа.
 
@@ -429,7 +435,8 @@ Prometheus метрики (text/plain format).
 Працює і для бота в статусі `error`.
 
 ### DELETE /api/bots/:id
-Видалити бота. **409** `stop the bot before deleting`, якщо бот запущений.
+Видалити бота (`bots.deleted_at`): бот зникає зі списків, а його ордери лишаються в історії
+`orders`. **409** `stop the bot before deleting`, якщо бот запущений. Так само `DELETE /api/dca/:id`.
 
 ---
 
@@ -767,13 +774,13 @@ Dollar-Cost Averaging: автоматична купівля активу за �
 ### Протокол
 
 ```
-1. Клієнт підключається
-2. Клієнт надсилає { "type": "auth", "token": "eyJ..." }
-3. Сервер відповідає { "type": "auth_success", "user_id": 7 }
-4. Сервер надсилає update кожні 2 секунди
+1. Клієнт підключається; браузер сам надсилає cookie `token` з upgrade-запитом
+2. Сервер перевіряє JWT і відповідає { "type": "auth_success", "user_id": 7 }
+   (невалідний або відсутній cookie — { "type": "auth_error", ... } і закриття з'єднання)
+3. Сервер надсилає update кожні 2 секунди
 ```
 
-Якщо auth не надіслано протягом 10 секунд — з'єднання закривається.
+Клієнт нічого не надсилає: токена в JavaScript немає.
 
 **Повідомлення оновлення (кожні 2s):**
 ```json

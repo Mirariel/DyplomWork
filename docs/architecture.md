@@ -73,7 +73,7 @@ TradeTracker Go — мультибіржовий портфельний трек
 
 | Відповідальність | Деталі |
 |---|---|
-| JWT validation | Bearer token + cookie fallback; після валідації інжектить `X-Internal-User-ID` |
+| JWT validation | httpOnly cookie `token` (браузер, також WS upgrade) або Bearer (скрипти); після валідації інжектить `X-Internal-User-ID` |
 | Rate limiting | 10 req/min per IP для /auth/register та /auth/login |
 | Auth handlers | `POST /api/auth/{register,login,logout}`, `GET /api/auth/me` |
 | Profile handlers | `PATCH /api/user/profile`, `PATCH /api/user/password` |
@@ -201,7 +201,7 @@ type PortfolioSyncedMsg struct {
 ## Auth між сервісами
 
 ```
-Клієнт → api-gateway:  Authorization: Bearer <JWT>
+Клієнт → api-gateway:  Cookie: token=<JWT> (httpOnly)
                               ↓ validate
 api-gateway → trading:  X-Internal-User-ID: 42
 trading:  middleware.InternalAuth() → c.Locals("user_id", 42)
@@ -223,7 +223,7 @@ DyplomWork/
 │   ├── market-data/main.go     — ціни, синк, планувальники prices / sync-live / sync-deep / top-symbols
 │   ├── trading/main.go         — портфель, ордери, боти, NATS subscribe, планувальники ботів
 │   ├── analytics/main.go       — аналітика, знімки портфеля, AI-порадник
-│   ├── migrate/main.go         — CLI міграцій (up / down / version / force); up = 000001–000023 + backfill v4
+│   ├── migrate/main.go         — CLI міграцій (up / down / version / force); up = 000001–000025 + backfill v4
 │   └── migrate-data/           — backfill credential_id v4, звіт і застосування ручного розбору
 │       └── testdata/legacy_seed.sql — синтетичні дані v3 для репетиції міграції
 │
@@ -232,7 +232,7 @@ DyplomWork/
 │   ├── database/db.go          — sqlx connect, pool max 25
 │   ├── datamigrate/            — Go-backfill v3 → v4 і `_migration_manual_review`
 │   ├── middleware/
-│   │   ├── auth.go             — JWTAuth(): Bearer + cookie; GetUserID()
+│   │   ├── auth.go             — JWTAuth(), ParseToken(): cookie або Bearer; GetUserID()
 │   │   └── internal.go         — InternalAuth(): X-Internal-User-ID → Locals
 │   ├── nats/bus.go             — Bus (Connect / Publish / Subscribe), теми і типи повідомлень
 │   │
@@ -285,13 +285,14 @@ DyplomWork/
 │   │       └── gate.go / kraken.go / kucoin.go — лише читання
 │   │
 │   ├── cache/                  — PriceStorer: memory (TTL 30 с) або Redis
-│   ├── scheduler/scheduler.go  — фонові задачі з context і метриками
+│   ├── scheduler/scheduler.go  — фонові задачі з context і метриками; Exclusive — під lock
+│   ├── lock/lock.go            — lock фонових задач: Redis (SET NX + оренда) або в пам'яті (P-057)
 │   ├── metrics/metrics.go      — HTTP, WS, боти, смарт-ордери, sync_exchange_errors_total
 │   ├── notify/telegram.go      — Telegram Bot API (no-op без токена)
 │   ├── validator/validator.go
 │   └── ws/                     — hub, client (Read/WritePump), server (broadcast 2 с), handler
 │
-├── migrations/                 — 000001–000017 (v3), 000018–000022 (v4), 000023 (grid-бот)
+├── migrations/                 — 000001–000017 (v3), 000018–000022 (v4), 000023–000025
 │   └── manual/                 — 001–003, лише вручну (див. README.md там)
 │
 ├── frontend/
@@ -411,6 +412,8 @@ if !ok {
 | 000021 | Зливає ринки делістингованих інструментів OKX (`…-OFFyyyymmdd-n`) з базовим ринком |
 | 000022 | `orders.status` → ENUM (старі значення нормалізуються) |
 | 000023 | `bot_grids`: `entry_price` (ціна купівлі для прибутку), `attempts` і `last_error` (повтори невдалих рівнів) |
+| 000024 | `bots.deleted_at`: видалений бот зникає зі списків, ордери лишаються (P-058) |
+| 000025 | `api_credentials.is_demo`: ключі Demo Trading |
 
 Ручні кроки (`migrations/manual/`, не застосовуються автоматично): 001 `credential_id NOT NULL`,
 002 видалення legacy-таблиць v3 (`user_portfolios`, `open_positions`, `position_history`,
@@ -442,11 +445,12 @@ Grid- і DCA-боти розміщують ордери так само, як р
 |---|---|
 | Exchange sync | goroutine на ключ біржі + `sync.WaitGroup`; очищення застарілих рядків — лише після успішного fetch (P-041) |
 | WS клієнт | 2 goroutines: ReadPump + WritePump |
-| Scheduler jobs | goroutine per job, зупинка через `context.Done()` |
+| Scheduler jobs | goroutine per job, зупинка через `context.Done()`; Exclusive-задачі (боти, статуси ордерів, синк, знімки) — під lock у Redis, раз на інтервал на всі копії (P-057) |
 | WS Hub | `sync.RWMutex` для реєстру клієнтів |
 | Memory price cache | `sync.RWMutex` |
 | Redis | `200 ms` timeout |
-| Smart-order trigger | NATS subscriber goroutine + fallback 30 s ticker |
+| Smart-order trigger | NATS subscriber + fallback 30 s ticker, один спільний lock на обидва шляхи |
+| Запити до бірж | `ctx` з задачі чи HTTP-запиту; ціни — власний тайм-аут 10 с (P-060) |
 
 ---
 
