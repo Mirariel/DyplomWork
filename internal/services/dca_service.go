@@ -114,28 +114,18 @@ func (s *DCAService) executeBuy(bot models.DCABot) {
 	// Кількість = сума USD / ціна
 	qty := bot.AmountUSD / currentPrice
 
-	creds, err := GetAccountCreds(s.portfolio, s.enc, bot.UserID, bot.CredentialID)
+	at, err := ResolveTrader(s.portfolio, s.enc, s.exchanges, bot.UserID, bot.CredentialID)
 	if err != nil {
-		s.logger.Error("dca: no credentials", "bot_id", bot.ID, "exchange", bot.Exchange)
-		errMsg := "no credentials: " + err.Error()
-		_ = s.dcaBots.SetStatus(bot.ID, "stopped", &errMsg)
+		s.logger.Error("dca: account unavailable", "bot_id", bot.ID, "exchange", bot.Exchange, "error", err)
+		if IsAccountSetupError(err) {
+			// повтор не допоможе — зупиняємо з поясненням
+			errMsg := err.Error()
+			_ = s.dcaBots.SetStatus(bot.ID, "stopped", &errMsg)
+		}
 		return
 	}
 
-	ex, ok := s.exchanges[bot.Exchange]
-	if !ok {
-		errMsg := "unknown exchange: " + bot.Exchange
-		_ = s.dcaBots.SetStatus(bot.ID, "stopped", &errMsg)
-		return
-	}
-	trader, ok := ex.(exchange.Trader)
-	if !ok {
-		errMsg := bot.Exchange + " does not support trading"
-		_ = s.dcaBots.SetStatus(bot.ID, "stopped", &errMsg)
-		return
-	}
-
-	placed, err := placeTrackedOrder(s.orders, trader, creds,
+	placed, err := placeTrackedOrder(s.orders, at.Trader, at.Creds,
 		botOrder{BotID: bot.ID, CredentialID: bot.CredentialID, MarketID: bot.MarketID},
 		exchange.PlaceOrderRequest{
 			Symbol:   bot.Symbol,

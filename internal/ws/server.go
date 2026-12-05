@@ -150,11 +150,7 @@ func (s *Server) broadcastToUser(userID int64, spotPrices map[string]float64, sp
 			if !ok {
 				return
 			}
-			rawPositions, err := ex.GetOpenPositions(exchange.Credentials{
-				APIKey:     c.apiKey,
-				APISecret:  c.apiSecret,
-				Passphrase: c.passphrase,
-			})
+			rawPositions, err := ex.GetOpenPositions(c.creds)
 			if err != nil {
 				s.logger.Error("ws: positions error", "user_id", userID, "exchange", c.exchange, "error", err)
 				return
@@ -224,10 +220,8 @@ func (s *Server) broadcastToUser(userID int64, spotPrices map[string]float64, sp
 // --- helpers ---
 
 type credKeys struct {
-	exchange   string
-	apiKey     string
-	apiSecret  string
-	passphrase string
+	exchange string
+	creds    exchange.Credentials
 }
 
 func (s *Server) getUserCredentials(userID int64) ([]credKeys, error) {
@@ -249,24 +243,12 @@ func (s *Server) getUserCredentials(userID int64) ([]credKeys, error) {
 
 	result := make([]credKeys, 0, len(rows))
 	for _, r := range rows {
-		apiKey, err := s.encryption.Decrypt(r.ApiKeyEncrypted)
+		creds, err := s.encryption.DecryptCredentials(r.ApiKeyEncrypted, r.ApiSecretEncrypted, r.PassphraseEncrypted)
 		if err != nil {
+			s.logger.Error("ws: credentials skipped", "user_id", userID, "credential_id", r.ID, "exchange", r.Exchange, "error", err)
 			continue
 		}
-		apiSecret, err := s.encryption.Decrypt(r.ApiSecretEncrypted)
-		if err != nil {
-			continue
-		}
-		passphrase := ""
-		if r.PassphraseEncrypted != nil {
-			passphrase, _ = s.encryption.Decrypt(*r.PassphraseEncrypted)
-		}
-		result = append(result, credKeys{
-			exchange:   r.Exchange,
-			apiKey:     apiKey,
-			apiSecret:  apiSecret,
-			passphrase: passphrase,
-		})
+		result = append(result, credKeys{exchange: r.Exchange, creds: creds})
 	}
 	return result, nil
 }

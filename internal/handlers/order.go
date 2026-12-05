@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -73,23 +74,11 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 	}
 
 	// Знаходимо credentials за ID
-	creds, exchangeName, err := services.GetUserCredsByID(h.portfolio, h.enc, userID, req.CredentialID)
+	at, err := services.ResolveTrader(h.portfolio, h.enc, h.exchanges, userID, &req.CredentialID)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "credentials not found or inactive",
-		})
+		return h.accountError(c, err)
 	}
-
-	ex, ok := h.exchanges[exchangeName]
-	if !ok {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "unknown exchange: " + exchangeName})
-	}
-	trader, ok := ex.(exchange.Trader)
-	if !ok {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": exchangeName + " does not support trading yet",
-		})
-	}
+	creds, trader, ex, exchangeName := at.Creds, at.Trader, at.Ex, at.Exchange
 
 	// Визначаємо кількість
 	quantity := req.Quantity
@@ -216,16 +205,11 @@ func (h *OrderHandler) CancelOrder(c *fiber.Ctx) error {
 	}
 
 	// Схема v4: ордер завжди належить конкретному акаунту (credential_id)
-	creds, err := services.GetAccountCreds(h.portfolio, h.enc, userID, dbOrder.CredentialID)
+	at, err := services.ResolveTrader(h.portfolio, h.enc, h.exchanges, userID, dbOrder.CredentialID)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "credentials not found"})
+		return h.accountError(c, err)
 	}
-
-	ex := h.exchanges[dbOrder.Exchange]
-	trader, ok := ex.(exchange.Trader)
-	if !ok {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "exchange does not support trading"})
-	}
+	creds, trader := at.Creds, at.Trader
 
 	if err := trader.CancelOrder(creds, exchange.CancelOrderRequest{
 		OrderID:  dbOrder.ExchangeOrderID,
@@ -274,21 +258,13 @@ func (h *OrderHandler) GetOrder(c *fiber.Ctx) error {
 		return c.JSON(dbOrder)
 	}
 
-	creds, err := services.GetAccountCreds(h.portfolio, h.enc, userID, dbOrder.CredentialID)
+	// Ключ недоступний — віддаємо збережений стан без живого статусу
+	at, err := services.ResolveTrader(h.portfolio, h.enc, h.exchanges, userID, dbOrder.CredentialID)
 	if err != nil {
 		return c.JSON(dbOrder)
 	}
 
-	ex, ok := h.exchanges[dbOrder.Exchange]
-	if !ok {
-		return c.JSON(dbOrder)
-	}
-	trader, ok := ex.(exchange.Trader)
-	if !ok {
-		return c.JSON(dbOrder)
-	}
-
-	live, err := trader.GetOrderStatus(creds, exchange.CancelOrderRequest{
+	live, err := at.Trader.GetOrderStatus(at.Creds, exchange.CancelOrderRequest{
 		OrderID:  dbOrder.ExchangeOrderID,
 		Symbol:   dbOrder.Symbol,
 		Category: exchange.OrderCategory(dbOrder.Category),
@@ -347,4 +323,16 @@ func (h *OrderHandler) ListOrders(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
 	return c.JSON(orders)
+}
+
+// accountError — відповідь на помилку services.ResolveTrader.
+func (h *OrderHandler) accountError(c *fiber.Ctx, err error) error {
+	switch {
+	case errors.Is(err, exchange.ErrNoCredentials):
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "credentials not found or inactive"})
+	case errors.Is(err, services.ErrUnknownExchange), errors.Is(err, services.ErrTradingNotSupported):
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
+	h.logger.Error("order: account unavailable", "user_id", middleware.GetUserID(c), "error", err)
+	return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "credentials unavailable"})
 }

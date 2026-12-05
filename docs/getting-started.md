@@ -84,6 +84,7 @@ cp .env.example .env
 APP_PORT=8080
 APP_DEBUG=true
 
+# випадковий рядок від 32 символів: openssl rand -hex 32
 JWT_SECRET=change_this_to_random_string_min_32_chars
 
 DB_HOST=127.0.0.1

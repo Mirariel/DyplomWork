@@ -152,28 +152,14 @@ func (s *SmartOrderService) checkTrailing(o models.SmartOrder, price float64) (b
 
 // executeOrder розміщує market ордер на біржі і оновлює статус smart order.
 func (s *SmartOrderService) executeOrder(o models.SmartOrder) {
-	var creds exchange.Credentials
-	var exchangeName string
-	var err error
-
-	creds, err = GetAccountCreds(s.portfolio, s.enc, o.UserID, o.CredentialID)
-	exchangeName = o.Exchange
+	exchangeName := o.Exchange
+	at, err := ResolveTrader(s.portfolio, s.enc, s.exchanges, o.UserID, o.CredentialID)
 	if err != nil {
-		s.logger.Error("smart_order: no creds", "id", o.ID, "exchange", exchangeName, "error", err)
-		_ = s.smartOrders.MarkFailed(o.ID, "no credentials: "+err.Error())
+		s.logger.Error("smart_order: account unavailable", "id", o.ID, "exchange", exchangeName, "error", err)
+		_ = s.smartOrders.MarkFailed(o.ID, err.Error())
 		return
 	}
-
-	ex, ok := s.exchanges[exchangeName]
-	if !ok {
-		_ = s.smartOrders.MarkFailed(o.ID, "unknown exchange: "+exchangeName)
-		return
-	}
-	trader, ok := ex.(exchange.Trader)
-	if !ok {
-		_ = s.smartOrders.MarkFailed(o.ID, o.Exchange+" does not support trading")
-		return
-	}
+	creds, trader := at.Creds, at.Trader
 
 	// client_order_id — ДО виклику біржі (ідемпотентність при ретраї)
 	clientOrderID := NewClientOrderID()

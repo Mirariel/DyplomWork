@@ -1,9 +1,11 @@
 package config
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -108,4 +110,23 @@ func getEnvDuration(key string, fallback time.Duration) time.Duration {
 		return fallback
 	}
 	return d
+}
+
+// minJWTSecretLen — HS256: секрет коротший за 32 байти легше підібрати.
+const minJWTSecretLen = 32
+
+// CheckJWTSecret перевіряє, що JWT_SECRET не заглушка з прикладів і не
+// закороткий. Повертає опис проблеми або nil.
+func (c *Config) CheckJWTSecret() error {
+	s := c.JWTSecret
+	lower := strings.ReplaceAll(strings.ToLower(s), "_", "-")
+	for _, marker := range []string{"change-me", "change-this", "change-in-production", "your-super-secret"} {
+		if strings.Contains(lower, marker) {
+			return fmt.Errorf("JWT_SECRET is a placeholder value; set a random secret of at least %d characters", minJWTSecretLen)
+		}
+	}
+	if len(s) < minJWTSecretLen {
+		return fmt.Errorf("JWT_SECRET is %d characters; use at least %d", len(s), minJWTSecretLen)
+	}
+	return nil
 }
