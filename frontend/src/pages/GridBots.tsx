@@ -3,11 +3,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Play, Square, Trash2, ChevronDown, ChevronUp } from 'lucide-react'
 import AccountSelect, { useActiveCredentials, apiErrorMessage } from '../components/AccountSelect'
 import { createBot, listBots, getBot, startBot, stopBot, deleteBot, type CreateBotPayload, type Bot } from '../api'
+import { fmt$ } from '../lib/format'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-
-const fmt$ = (v: number) =>
-  `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
 const STATUS_COLORS: Record<string, string> = {
   running: 'bg-green-900/50 text-green-400',

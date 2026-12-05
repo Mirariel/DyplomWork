@@ -5,6 +5,7 @@ import { getCredentials, placeOrder, createBot, createDCA } from '../api'
 import type { PlaceOrderPayload, CreateBotPayload, CreateDCAPayload } from '../api'
 import PriceChart from './PriceChart'
 import AccountSelect, { useActiveCredentials, apiErrorMessage } from './AccountSelect'
+import { fmt$ } from '../lib/format'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -39,9 +40,6 @@ const NEWS_SOURCES = [
   { name: 'CryptoPanic',   url: (s: string) => `https://cryptopanic.com/?currencies=${s}` },
   { name: 'Google News',   url: (s: string) => `https://news.google.com/search?q=${s}+crypto` },
 ]
-
-const fmt$ = (v: number) =>
-  `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
 // ─── Info Tab ─────────────────────────────────────────────────────────────────
 

@@ -11,21 +11,9 @@ import {
   type CreateDCAPayload,
   type DCABot,
 } from '../api'
+import { fmt$, fmtDateTime } from '../lib/format'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-
-const fmt$ = (v: number) =>
-  `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-
-const fmtDate = (iso: string) => {
-  if (!iso || iso === '0001-01-01T00:00:00Z') return '—'
-  return new Date(iso).toLocaleString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
 
 const STATUS_COLORS: Record<string, string> = {
   running: 'bg-green-900/50 text-green-400',
@@ -242,7 +230,7 @@ function DCABotCard({ bot }: { bot: DCABot }) {
             </div>
             <div className="col-span-2">
               <span className="text-slate-500">Next buy:</span>{' '}
-              <span className="text-slate-300">{fmtDate(bot.next_buy_at)}</span>
+              <span className="text-slate-300">{fmtDateTime(bot.next_buy_at)}</span>
             </div>
           </div>
         </div>

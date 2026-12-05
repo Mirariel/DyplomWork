@@ -10,14 +10,9 @@ import {
 } from '../api'
 import { OrderForm } from '../orders/components/OrderForm'
 import { SymbolPanel } from '../components/SymbolPanel'
+import { fmt$, fmtDateTime } from '../lib/format'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-
-const fmt$ = (v: number) =>
-  `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-
-const fmtDate = (iso: string) =>
-  new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
 const STATUS_COLORS: Record<string, string> = {
   open: 'bg-blue-900/50 text-blue-400',
@@ -219,7 +214,7 @@ function OrdersList() {
                   <td className="px-4 py-3 text-slate-300">{r.quantity}</td>
                   <td className="px-4 py-3 text-slate-300">{r.priceLabel}</td>
                   <td className="px-4 py-3"><StatusBadge status={r.status} /></td>
-                  <td className="px-4 py-3 text-slate-400 whitespace-nowrap text-xs">{fmtDate(r.createdAt)}</td>
+                  <td className="px-4 py-3 text-slate-400 whitespace-nowrap text-xs">{fmtDateTime(r.createdAt)}</td>
                   <td className="px-4 py-3">
                     {r.cancellable && (
                       <button

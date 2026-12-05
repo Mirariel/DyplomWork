@@ -15,14 +15,9 @@ import ExchangeSelector from '../components/ExchangeSelector'
 import { useWebSocket } from '../ws'
 import CoinModal from '../components/CoinModal'
 import PositionsTable from '../components/PositionsTable'
-import { parseLeverage } from '../lib/format'
+import { parseLeverage, fmt$, fmtPercent } from '../lib/format'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-
-const fmt$ = (v: number) =>
-  `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-
-const fmtPct = (v: number) => `${v.toFixed(2)}%`
 
 // ─── Stat card ────────────────────────────────────────────────────────────────
 
@@ -318,7 +313,7 @@ export default function Dashboard() {
         />
         <StatCard
           label="Win Rate"
-          value={fmtPct(winRate)}
+          value={fmtPercent(winRate)}
           sub={`${summary?.winning_trades ?? 0}W / ${summary?.losing_trades ?? 0}L`}
         />
         <StatCard label="Open Positions" value={String(openCount)} />
