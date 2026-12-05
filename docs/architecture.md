@@ -223,7 +223,7 @@ DyplomWork/
 │   ├── market-data/main.go     — ціни, синк, планувальники prices / sync-live / sync-deep / top-symbols
 │   ├── trading/main.go         — портфель, ордери, боти, NATS subscribe, планувальники ботів
 │   ├── analytics/main.go       — аналітика, знімки портфеля, AI-порадник
-│   ├── migrate/main.go         — CLI міграцій (up / down / version / force); up = 000001–000022 + backfill v4
+│   ├── migrate/main.go         — CLI міграцій (up / down / version / force); up = 000001–000023 + backfill v4
 │   └── migrate-data/           — backfill credential_id v4, звіт і застосування ручного розбору
 │       └── testdata/legacy_seed.sql — синтетичні дані v3 для репетиції міграції
 │
@@ -291,7 +291,7 @@ DyplomWork/
 │   ├── validator/validator.go
 │   └── ws/                     — hub, client (Read/WritePump), server (broadcast 2 с), handler
 │
-├── migrations/                 — 000001–000017 (v3), 000018–000022 (v4)
+├── migrations/                 — 000001–000017 (v3), 000018–000022 (v4), 000023 (grid-бот)
 │   └── manual/                 — 001–003, лише вручну (див. README.md там)
 │
 ├── frontend/
@@ -410,6 +410,7 @@ if !ok {
 |---|---|
 | 000021 | Зливає ринки делістингованих інструментів OKX (`…-OFFyyyymmdd-n`) з базовим ринком |
 | 000022 | `orders.status` → ENUM (старі значення нормалізуються) |
+| 000023 | `bot_grids`: `entry_price` (ціна купівлі для прибутку), `attempts` і `last_error` (повтори невдалих рівнів) |
 
 Ручні кроки (`migrations/manual/`, не застосовуються автоматично): 001 `credential_id NOT NULL`,
 002 видалення legacy-таблиць v3 (`user_portfolios`, `open_positions`, `position_history`,
