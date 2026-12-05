@@ -44,7 +44,7 @@ func (b *Binance) PlaceOrder(ctx context.Context, creds Credentials, req PlaceOr
 		Msg         string `json:"msg"`
 	}
 
-	endpoint := binanceOrderURL(req.Category)
+	endpoint := binanceOrderURL(creds, req.Category)
 	headers := map[string]string{"X-MBX-APIKEY": creds.APIKey}
 
 	if err := postForm(ctx, endpoint, params, headers, &resp); err != nil {
@@ -78,7 +78,7 @@ func (b *Binance) CancelOrder(ctx context.Context, creds Credentials, req Cancel
 	signed := params.Encode()
 	params.Set("signature", hmacSHA256(creds.APISecret, signed))
 
-	endpoint := binanceCancelURL(req.Category) + "?" + params.Encode()
+	endpoint := binanceCancelURL(creds, req.Category) + "?" + params.Encode()
 	headers := map[string]string{"X-MBX-APIKEY": creds.APIKey}
 
 	var resp struct {
@@ -101,7 +101,7 @@ func (b *Binance) GetOrderStatus(ctx context.Context, creds Credentials, req Can
 		binanceSymbol(req.Symbol, req.Category), req.OrderID, ts)
 	sig := hmacSHA256(creds.APISecret, query)
 
-	endpoint := binanceStatusURL(req.Category) + "?" + query + "&signature=" + sig
+	endpoint := binanceStatusURL(creds, req.Category) + "?" + query + "&signature=" + sig
 	headers := map[string]string{"X-MBX-APIKEY": creds.APIKey}
 
 	var resp struct {
@@ -144,25 +144,25 @@ func binanceSymbol(base string, _ OrderCategory) string {
 	return BaseSymbol(base) + "USDT"
 }
 
-func binanceOrderURL(cat OrderCategory) string {
+func binanceOrderURL(c Credentials, cat OrderCategory) string {
 	if cat == OrderCategoryFutures {
-		return binanceFuturesURL + "/fapi/v1/order"
+		return binanceFuturesBase(c) + "/fapi/v1/order"
 	}
-	return binanceSpotURL + "/api/v3/order"
+	return binanceSpotBase(c) + "/api/v3/order"
 }
 
-func binanceCancelURL(cat OrderCategory) string {
+func binanceCancelURL(c Credentials, cat OrderCategory) string {
 	if cat == OrderCategoryFutures {
-		return binanceFuturesURL + "/fapi/v1/order"
+		return binanceFuturesBase(c) + "/fapi/v1/order"
 	}
-	return binanceSpotURL + "/api/v3/order"
+	return binanceSpotBase(c) + "/api/v3/order"
 }
 
-func binanceStatusURL(cat OrderCategory) string {
+func binanceStatusURL(c Credentials, cat OrderCategory) string {
 	if cat == OrderCategoryFutures {
-		return binanceFuturesURL + "/fapi/v1/order"
+		return binanceFuturesBase(c) + "/fapi/v1/order"
 	}
-	return binanceSpotURL + "/api/v3/order"
+	return binanceSpotBase(c) + "/api/v3/order"
 }
 
 // binanceNormalizeStatus конвертує Binance статус у внутрішній.

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/okochadmytro/tradetracker/internal/models"
 	"github.com/okochadmytro/tradetracker/internal/services"
 	"github.com/okochadmytro/tradetracker/internal/services/exchange"
 )
@@ -225,16 +226,9 @@ type credKeys struct {
 }
 
 func (s *Server) getUserCredentials(userID int64) ([]credKeys, error) {
-	type row struct {
-		ID                  int64   `db:"id"`
-		Exchange            string  `db:"exchange"`
-		ApiKeyEncrypted     string  `db:"api_key_encrypted"`
-		ApiSecretEncrypted  string  `db:"api_secret_encrypted"`
-		PassphraseEncrypted *string `db:"passphrase_encrypted"`
-	}
-	var rows []row
+	var rows []models.ApiCredential
 	err := s.db.Select(&rows,
-		"SELECT id, exchange, api_key_encrypted, api_secret_encrypted, passphrase_encrypted FROM api_credentials WHERE user_id = ? AND is_active = 1",
+		"SELECT "+models.CredentialColumns+" FROM api_credentials WHERE user_id = ? AND is_active = 1",
 		userID,
 	)
 	if err != nil {
@@ -242,8 +236,9 @@ func (s *Server) getUserCredentials(userID int64) ([]credKeys, error) {
 	}
 
 	result := make([]credKeys, 0, len(rows))
-	for _, r := range rows {
-		creds, err := s.encryption.DecryptCredentials(r.ApiKeyEncrypted, r.ApiSecretEncrypted, r.PassphraseEncrypted)
+	for i := range rows {
+		r := &rows[i]
+		creds, err := s.encryption.DecryptCredentials(r)
 		if err != nil {
 			s.logger.Error("ws: credentials skipped", "user_id", userID, "credential_id", r.ID, "exchange", r.Exchange, "error", err)
 			continue

@@ -7,7 +7,8 @@ import { getCredentials, type Credential } from '../api'
 
 export function credentialLabel(c: Credential): string {
   const ex = c.exchange.toUpperCase()
-  return c.label ? `${ex} · ${c.label}` : `${ex} (${c.api_key_hint})`
+  const name = c.label ? `${ex} · ${c.label}` : `${ex} (${c.api_key_hint})`
+  return c.is_demo ? `${name} [DEMO]` : name
 }
 
 export function useActiveCredentials() {

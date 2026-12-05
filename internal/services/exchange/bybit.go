@@ -46,7 +46,7 @@ func (by *Bybit) signedGet(ctx context.Context, path string, params map[string]s
 	query := vals.Encode()
 	ts := strconv.FormatInt(nowMs(), 10)
 	headers := by.authHeaders(ts, creds.APIKey, creds.APISecret, query)
-	fullURL := bybitBaseURL + path + "?" + query
+	fullURL := bybitBase(creds) + path + "?" + query
 	return getJSON(ctx, fullURL, headers, dest)
 }
 

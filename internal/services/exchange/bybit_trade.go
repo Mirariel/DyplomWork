@@ -42,7 +42,7 @@ func (by *Bybit) PlaceOrder(ctx context.Context, creds Credentials, req PlaceOrd
 			OrderId string `json:"orderId"`
 		} `json:"result"`
 	}
-	if err := postJSON(ctx, bybitBaseURL+"/v5/order/create", bodyStr, headers, &resp); err != nil {
+	if err := postJSON(ctx, bybitBase(creds)+"/v5/order/create", bodyStr, headers, &resp); err != nil {
 		return PlacedOrder{}, fmt.Errorf("bybit place order: %w", err)
 	}
 	if resp.RetCode != 0 {
@@ -78,7 +78,7 @@ func (by *Bybit) CancelOrder(ctx context.Context, creds Credentials, req CancelO
 		RetCode int    `json:"retCode"`
 		RetMsg  string `json:"retMsg"`
 	}
-	if err := postJSON(ctx, bybitBaseURL+"/v5/order/cancel", bodyStr, headers, &resp); err != nil {
+	if err := postJSON(ctx, bybitBase(creds)+"/v5/order/cancel", bodyStr, headers, &resp); err != nil {
 		return fmt.Errorf("bybit cancel order: %w", err)
 	}
 	if resp.RetCode != 0 {
