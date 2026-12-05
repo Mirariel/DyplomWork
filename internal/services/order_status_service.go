@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"github.com/okochadmytro/tradetracker/internal/models"
@@ -53,16 +54,14 @@ func (s *OrderStatusService) RefreshOpen(ctx context.Context) {
 		if o.CredentialID == nil {
 			continue
 		}
-		trader, ok := s.exchanges[o.Exchange].(exchange.Trader)
-		if !ok {
-			continue
-		}
-		creds, err := GetAccountCreds(s.portfolio, s.enc, o.UserID, o.CredentialID)
+		at, err := ResolveTrader(s.portfolio, s.enc, s.exchanges, o.UserID, o.CredentialID)
 		if err != nil {
-			s.logger.Warn("order-status: credentials unavailable", "order_id", o.ID, "error", err)
+			if !errors.Is(err, ErrTradingNotSupported) {
+				s.logger.Warn("order-status: account unavailable", "order_id", o.ID, "error", err)
+			}
 			continue
 		}
-		live, err := trader.GetOrderStatus(creds, exchange.CancelOrderRequest{
+		live, err := at.Trader.GetOrderStatus(at.Creds, exchange.CancelOrderRequest{
 			OrderID:  o.ExchangeOrderID,
 			Symbol:   o.Symbol,
 			Category: exchange.OrderCategory(o.Category),

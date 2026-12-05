@@ -54,6 +54,15 @@ func main() {
 	}
 	logger := slog.New(logHandler)
 
+	// JWT_SECRET-заглушка: у debug лише попередження, інакше сервер не стартує
+	if err := cfg.CheckJWTSecret(); err != nil {
+		if !cfg.AppDebug {
+			logger.Error("insecure configuration", "error", err)
+			os.Exit(1)
+		}
+		logger.Warn("insecure configuration (allowed because APP_DEBUG=true)", "error", err)
+	}
+
 	db, err := database.Connect(cfg)
 	if err != nil {
 		logger.Error("DB connection failed", "error", err)

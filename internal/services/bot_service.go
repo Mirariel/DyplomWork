@@ -2,8 +2,6 @@ package services
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -57,27 +55,10 @@ func NewBotService(
 	}
 }
 
-// errBotSetup — помилка, яку повтор не виправить (немає ключа, біржа без торгівлі).
-var errBotSetup = errors.New("bot setup")
-
 // botTrader — розшифровані ключі акаунту бота і торговий адаптер його біржі.
 func (s *BotService) botTrader(bot *models.Bot) (exchange.Credentials, exchange.Trader, error) {
-	creds, err := GetAccountCreds(s.portfolio, s.enc, bot.UserID, bot.CredentialID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, exchange.ErrNoCredentials) {
-			return creds, nil, fmt.Errorf("%w: no active credentials for %s", errBotSetup, bot.Exchange)
-		}
-		return creds, nil, fmt.Errorf("credentials for %s: %w", bot.Exchange, err)
-	}
-	ex, ok := s.exchanges[bot.Exchange]
-	if !ok {
-		return creds, nil, fmt.Errorf("%w: unknown exchange %s", errBotSetup, bot.Exchange)
-	}
-	trader, ok := ex.(exchange.Trader)
-	if !ok {
-		return creds, nil, fmt.Errorf("%w: %s does not support trading", errBotSetup, bot.Exchange)
-	}
-	return creds, trader, nil
+	at, err := ResolveTrader(s.portfolio, s.enc, s.exchanges, bot.UserID, bot.CredentialID)
+	return at.Creds, at.Trader, err
 }
 
 // Start запускає бота: розраховує сітку, виставляє ордери, ставить статус running.
@@ -197,7 +178,7 @@ func (s *BotService) CheckBots(ctx context.Context) {
 func (s *BotService) checkBot(bot models.Bot) {
 	creds, trader, err := s.botTrader(&bot)
 	if err != nil {
-		if errors.Is(err, errBotSetup) {
+		if IsAccountSetupError(err) {
 			// Повтор не допоможе — зупиняємо бота з поясненням
 			msg := err.Error()
 			s.logger.Warn("bot: disabled", "bot_id", bot.ID, "error", msg)

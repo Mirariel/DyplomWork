@@ -260,7 +260,7 @@ DyplomWork/
 │   │   └── ai.go               — POST /api/ai/ask → Claude API
 │   │
 │   ├── services/
-│   │   ├── creds.go            — розшифрування ключа акаунта (GetAccountCreds)
+│   │   ├── creds.go            — ключі акаунта + торговий адаптер біржі (ResolveTrader, DecryptCredentials)
 │   │   ├── encryption.go       — AES-256-GCM
 │   │   ├── client_order_id.go  — NewClientOrderID() до звернення до біржі
 │   │   ├── tracked_order.go    — ордери ботів: рядок orders → біржа → статус
