@@ -1,6 +1,7 @@
 package exchange
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"net/url"
@@ -37,7 +38,7 @@ func (by *Bybit) authHeaders(ts, apiKey, apiSecret, params string) map[string]st
 	}
 }
 
-func (by *Bybit) signedGet(path string, params map[string]string, creds Credentials, dest interface{}) error {
+func (by *Bybit) signedGet(ctx context.Context, path string, params map[string]string, creds Credentials, dest interface{}) error {
 	vals := url.Values{}
 	for k, v := range params {
 		vals.Set(k, v)
@@ -46,12 +47,12 @@ func (by *Bybit) signedGet(path string, params map[string]string, creds Credenti
 	ts := strconv.FormatInt(nowMs(), 10)
 	headers := by.authHeaders(ts, creds.APIKey, creds.APISecret, query)
 	fullURL := bybitBaseURL + path + "?" + query
-	return getJSON(fullURL, headers, dest)
+	return getJSON(ctx, fullURL, headers, dest)
 }
 
 // --- Balances ---
 
-func (by *Bybit) GetBalances(creds Credentials) ([]Balance, error) {
+func (by *Bybit) GetBalances(ctx context.Context, creds Credentials) ([]Balance, error) {
 	totals := make(map[string]float64)
 
 	for _, accType := range []string{"UNIFIED", "FUND", "SPOT"} {
@@ -69,7 +70,7 @@ func (by *Bybit) GetBalances(creds Credentials) ([]Balance, error) {
 			} `json:"result"`
 		}
 
-		err := by.signedGet("/v5/account/wallet-balance",
+		err := by.signedGet(ctx, "/v5/account/wallet-balance",
 			map[string]string{"accountType": accType},
 			creds, &resp)
 		if err != nil || resp.RetCode != 0 {
@@ -100,7 +101,7 @@ func (by *Bybit) GetBalances(creds Credentials) ([]Balance, error) {
 
 // --- Open Positions ---
 
-func (by *Bybit) GetOpenPositions(creds Credentials) ([]Position, error) {
+func (by *Bybit) GetOpenPositions(ctx context.Context, creds Credentials) ([]Position, error) {
 	type category struct {
 		cat        string
 		settleCoin string
@@ -138,7 +139,7 @@ func (by *Bybit) GetOpenPositions(creds Credentials) ([]Position, error) {
 			} `json:"result"`
 		}
 
-		if err := by.signedGet("/v5/position/list", params, creds, &resp); err != nil || resp.RetCode != 0 {
+		if err := by.signedGet(ctx, "/v5/position/list", params, creds, &resp); err != nil || resp.RetCode != 0 {
 			continue
 		}
 
@@ -178,7 +179,7 @@ func (by *Bybit) GetOpenPositions(creds Credentials) ([]Position, error) {
 // Bybit API вимагає startTime+endTime одночасно, максимум 7 днів на запит.
 // Скануємо 7-денними вікнами з пагінацією через nextPageCursor.
 
-func (by *Bybit) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]ClosedTrade, error) {
+func (by *Bybit) GetClosedTrades(ctx context.Context, creds Credentials, startMs, endMs int64) ([]ClosedTrade, error) {
 	type category struct {
 		cat        string
 		settleCoin string
@@ -234,7 +235,7 @@ func (by *Bybit) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]Clo
 					} `json:"result"`
 				}
 
-				if err := by.signedGet("/v5/position/closed-pnl", params, creds, &resp); err != nil || resp.RetCode != 0 {
+				if err := by.signedGet(ctx, "/v5/position/closed-pnl", params, creds, &resp); err != nil || resp.RetCode != 0 {
 					break
 				}
 
@@ -276,7 +277,7 @@ func (by *Bybit) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]Clo
 var _ SpotTrader = (*Bybit)(nil)
 
 // GetRecentTrades повертає спот-угоди Bybit (/v5/execution/list category=spot).
-func (by *Bybit) GetRecentTrades(creds Credentials, startMs, endMs int64) ([]SpotTrade, error) {
+func (by *Bybit) GetRecentTrades(ctx context.Context, creds Credentials, startMs, endMs int64) ([]SpotTrade, error) {
 	var result []SpotTrade
 
 	// Лише spot: виконання linear (ф'ючерси) записувались би як спот-угоди
@@ -313,7 +314,7 @@ func (by *Bybit) GetRecentTrades(creds Credentials, startMs, endMs int64) ([]Spo
 				} `json:"result"`
 			}
 
-			if err := by.signedGet("/v5/execution/list", params, creds, &resp); err != nil || resp.RetCode != 0 {
+			if err := by.signedGet(ctx, "/v5/execution/list", params, creds, &resp); err != nil || resp.RetCode != 0 {
 				break
 			}
 
@@ -353,7 +354,7 @@ func (by *Bybit) GetRecentTrades(creds Credentials, startMs, endMs int64) ([]Spo
 
 // --- Prices ---
 
-func (by *Bybit) GetPrices(symbols []string) (map[string]float64, error) {
+func (by *Bybit) GetPrices(ctx context.Context, symbols []string) (map[string]float64, error) {
 	prices := make(map[string]float64)
 
 	for _, cat := range []string{"spot", "linear"} {
@@ -370,7 +371,7 @@ func (by *Bybit) GetPrices(symbols []string) (map[string]float64, error) {
 			} `json:"result"`
 		}
 
-		if err := getPublic(url, &resp); err != nil || resp.RetCode != 0 {
+		if err := getPublic(ctx, url, &resp); err != nil || resp.RetCode != 0 {
 			continue
 		}
 

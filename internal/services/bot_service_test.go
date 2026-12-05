@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -84,7 +85,7 @@ type gridFake struct {
 	cancelled         []string
 }
 
-func (f *gridFake) PlaceOrder(_ exchange.Credentials, req exchange.PlaceOrderRequest) (exchange.PlacedOrder, error) {
+func (f *gridFake) PlaceOrder(_ context.Context, _ exchange.Credentials, req exchange.PlaceOrderRequest) (exchange.PlacedOrder, error) {
 	if f.failNext != nil {
 		err := f.failNext
 		f.failNext = nil
@@ -95,11 +96,11 @@ func (f *gridFake) PlaceOrder(_ exchange.Credentials, req exchange.PlaceOrderReq
 	f.orders[o.OrderID] = o
 	return o, nil
 }
-func (f *gridFake) CancelOrder(_ exchange.Credentials, req exchange.CancelOrderRequest) error {
+func (f *gridFake) CancelOrder(_ context.Context, _ exchange.Credentials, req exchange.CancelOrderRequest) error {
 	f.cancelled = append(f.cancelled, req.OrderID)
 	return nil
 }
-func (f *gridFake) GetOrderStatus(_ exchange.Credentials, req exchange.CancelOrderRequest) (exchange.PlacedOrder, error) {
+func (f *gridFake) GetOrderStatus(_ context.Context, _ exchange.Credentials, req exchange.CancelOrderRequest) (exchange.PlacedOrder, error) {
 	return f.orders[req.OrderID], nil
 }
 
@@ -115,7 +116,6 @@ func (f *gridFake) fill(t *testing.T, side string, price, avg float64) {
 	}
 	t.Fatalf("no open %s order at %v", side, price)
 }
-
 
 func TestBotService_GridLifecycle(t *testing.T) {
 	db, up := migrateTestDB(t, 23)
@@ -148,7 +148,7 @@ func TestBotService_GridLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.checkBot(*b)
+		s.checkBot(context.Background(), *b)
 	}
 	profit := func() float64 {
 		b, _ := bots.GetByID(bot.ID, user)
@@ -166,7 +166,7 @@ func TestBotService_GridLifecycle(t *testing.T) {
 	}
 
 	// Старт при ціні 123: buy 100/110, sell 130/140, рівень 120 порожній
-	if err := s.Start(bot.ID, user, 123); err != nil {
+	if err := s.Start(context.Background(), bot.ID, user, 123); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.orders) != 4 {
@@ -246,7 +246,7 @@ func TestBotService_GridLifecycle(t *testing.T) {
 		t.Errorf("setup error: status=%s msg=%v", b.Status, b.ErrorMessage)
 	}
 	s.exchanges = map[string]exchange.Exchange{"binance": fake}
-	if err := s.Stop(bot.ID, user); err != nil {
+	if err := s.Stop(context.Background(), bot.ID, user); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := bots.GetByID(bot.ID, user); b.Status != "stopped" {

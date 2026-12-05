@@ -1,6 +1,7 @@
 package exchange
 
 import (
+	"context"
 	"math"
 	"strconv"
 	"strings"
@@ -13,7 +14,7 @@ import (
 //
 // OKX: positions-history віддає ~7 місяців, а orders-history-archive — ~1 рік.
 type ClosedOrdersImporter interface {
-	GetClosedTradesFromOrders(creds Credentials, startMs, endMs int64) ([]ClosedTrade, error)
+	GetClosedTradesFromOrders(ctx context.Context, creds Credentials, startMs, endMs int64) ([]ClosedTrade, error)
 }
 
 // okxArchiveOrder — запис /api/v5/trade/orders-history-archive.
@@ -163,7 +164,7 @@ func collectClosingOrders(fetch okxOrderPageFetcher, startMs, endMs int64, pause
 }
 
 // GetClosedTradesFromOrders — див. ClosedOrdersImporter.
-func (o *OKX) GetClosedTradesFromOrders(creds Credentials, startMs, endMs int64) ([]ClosedTrade, error) {
+func (o *OKX) GetClosedTradesFromOrders(ctx context.Context, creds Credentials, startMs, endMs int64) ([]ClosedTrade, error) {
 	orders, err := collectClosingOrders(func(instType, after string) (string, []okxArchiveOrder, error) {
 		var resp struct {
 			Code string            `json:"code"`
@@ -177,7 +178,7 @@ func (o *OKX) GetClosedTradesFromOrders(creds Credentials, startMs, endMs int64)
 		if after != "" {
 			params["after"] = after
 		}
-		if err := o.get("/api/v5/trade/orders-history-archive", params, creds, &resp); err != nil {
+		if err := o.get(ctx, "/api/v5/trade/orders-history-archive", params, creds, &resp); err != nil {
 			return "", nil, err
 		}
 		return resp.Code, resp.Data, nil
@@ -190,7 +191,7 @@ func (o *OKX) GetClosedTradesFromOrders(creds Credentials, startMs, endMs int64)
 	for _, ord := range orders {
 		ids = append(ids, ord.InstId)
 	}
-	ctVals := o.ctValFor(ids)
+	ctVals := o.ctValFor(ctx, ids)
 
 	trades := make([]ClosedTrade, 0, len(orders))
 	for _, ord := range orders {

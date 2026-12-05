@@ -105,7 +105,7 @@ func main() {
 		scheduler.Job{
 			Name:     "sync-live",
 			Interval: cfg.SyncLiveInterval,
-			Fn: func(_ context.Context) {
+			Fn: func(ctx context.Context) {
 				ids := getActiveUserIDs()
 				if len(ids) == 0 {
 					return
@@ -116,10 +116,10 @@ func main() {
 					wg.Add(1)
 					go func(userID int64) {
 						defer wg.Done()
-						if err := syncService.SyncPositions(userID); err != nil {
+						if err := syncService.SyncPositions(ctx, userID); err != nil {
 							logger.Error("sync-live: positions failed", "user_id", userID, "error", err)
 						}
-						if err := syncService.SyncBalances(userID); err != nil {
+						if err := syncService.SyncBalances(ctx, userID); err != nil {
 							logger.Error("sync-live: balances failed", "user_id", userID, "error", err)
 						}
 						// Notify user via NATS → WS
@@ -137,8 +137,8 @@ func main() {
 		scheduler.Job{
 			Name:     "sync-deep",
 			Interval: cfg.SyncDeepInterval,
-			Fn: func(_ context.Context) {
-				syncService.SyncAllUsers()
+			Fn: func(ctx context.Context) {
+				syncService.SyncAllUsers(ctx)
 				// Notify each synced user
 				ids := getActiveUserIDs()
 				for _, id := range ids {
@@ -152,7 +152,7 @@ func main() {
 		scheduler.Job{
 			Name:     "top-symbols-refresh",
 			Interval: 1 * time.Hour,
-			Fn: func(_ context.Context) {
+			Fn: func(ctx context.Context) {
 				topSvc.FetchTopSymbols()
 			},
 		},

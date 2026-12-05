@@ -163,10 +163,11 @@ func (h *AnalyticsHandler) TakeSnapshot(c *fiber.Ctx) error {
 //	[{"symbol":"BTC","buy_exchange":"kraken","buy_price":67000,
 //	  "sell_exchange":"binance","sell_price":67400,"spread_usd":400,"spread_pct":0.6}]
 func (h *AnalyticsHandler) Arbitrage(c *fiber.Ctx) error {
+	ctx := c.UserContext()
 	minSpread := c.QueryFloat("min_spread", 0.5)
 	if minSpread < 0 || minSpread > 100 {
 		minSpread = 0.5
 	}
-	opps := h.analytics.GetArbitrage(minSpread)
+	opps := h.analytics.GetArbitrage(ctx, minSpread)
 	return c.JSON(opps)
 }

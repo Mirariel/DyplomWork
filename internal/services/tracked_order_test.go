@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -13,15 +14,17 @@ type fakeTrader struct {
 	fail    error
 }
 
-func (f *fakeTrader) PlaceOrder(_ exchange.Credentials, req exchange.PlaceOrderRequest) (exchange.PlacedOrder, error) {
+func (f *fakeTrader) PlaceOrder(_ context.Context, _ exchange.Credentials, req exchange.PlaceOrderRequest) (exchange.PlacedOrder, error) {
 	f.lastReq = req
 	if f.fail != nil {
 		return exchange.PlacedOrder{}, f.fail
 	}
 	return exchange.PlacedOrder{OrderID: "ex-1", Status: exchange.OrderStatusNew}, nil
 }
-func (f *fakeTrader) CancelOrder(exchange.Credentials, exchange.CancelOrderRequest) error { return nil }
-func (f *fakeTrader) GetOrderStatus(exchange.Credentials, exchange.CancelOrderRequest) (exchange.PlacedOrder, error) {
+func (f *fakeTrader) CancelOrder(context.Context, exchange.Credentials, exchange.CancelOrderRequest) error {
+	return nil
+}
+func (f *fakeTrader) GetOrderStatus(context.Context, exchange.Credentials, exchange.CancelOrderRequest) (exchange.PlacedOrder, error) {
 	return exchange.PlacedOrder{}, nil
 }
 
@@ -42,7 +45,7 @@ func TestPlaceTrackedOrder(t *testing.T) {
 	b := botOrder{BotID: bot, CredentialID: &cred, MarketID: market}
 
 	ft := &fakeTrader{}
-	if _, err := placeTrackedOrder(orders, ft, exchange.Credentials{}, b, exchange.PlaceOrderRequest{
+	if _, err := placeTrackedOrder(context.Background(), orders, ft, exchange.Credentials{}, b, exchange.PlaceOrderRequest{
 		Symbol: "BTC", Side: exchange.OrderSideBuy, Type: exchange.OrderTypeLimit, Category: exchange.OrderCategorySpot,
 		Quantity: 0.1, Price: 50000,
 	}); err != nil {
@@ -71,7 +74,7 @@ func TestPlaceTrackedOrder(t *testing.T) {
 
 	// Помилка біржі — рядок rejected з повідомленням
 	ft.fail = errors.New("insufficient balance")
-	if _, err := placeTrackedOrder(orders, ft, exchange.Credentials{}, b, exchange.PlaceOrderRequest{
+	if _, err := placeTrackedOrder(context.Background(), orders, ft, exchange.Credentials{}, b, exchange.PlaceOrderRequest{
 		Symbol: "BTC", Side: exchange.OrderSideSell, Type: exchange.OrderTypeLimit, Quantity: 0.1, Price: 60000,
 	}); err == nil {
 		t.Fatal("expected error")

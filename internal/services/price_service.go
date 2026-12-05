@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"log/slog"
 	"strings"
 	"sync"
@@ -12,6 +13,9 @@ import (
 )
 
 const priceTTL = 30 * time.Second
+
+// priceFetchTimeout — скільки чекати цін однієї біржі, перш ніж віддати порожні.
+const priceFetchTimeout = 10 * time.Second
 
 // PriceService — отримує актуальні ціни з бірж і оновлює markets.current_price.
 // Ціни кешуються через cache.PriceStorer (memory або Redis — залежить від DI).
@@ -175,7 +179,13 @@ func (ps *PriceService) GetLivePricesByExchange() map[string]map[string]float64 
 
 // fetchAllPrices — паралельно отримує ціни з усіх бірж через cache.PriceStorer.
 // Повертає map[exchangeName]map[symbol]price.
+//
+// Без ctx у параметрах: ціни потрібні звідусіль (хендлери, WS, задачі), а запит
+// публічний і короткий — його обмежує priceFetchTimeout, а не життя виклику.
 func (ps *PriceService) fetchAllPrices() map[string]map[string]float64 {
+	ctx, cancel := context.WithTimeout(context.Background(), priceFetchTimeout)
+	defer cancel()
+
 	type result struct {
 		name   string
 		prices map[string]float64
@@ -193,7 +203,7 @@ func (ps *PriceService) fetchAllPrices() map[string]map[string]float64 {
 		wg.Add(1)
 		go func(name string, ex exchange.Exchange) {
 			defer wg.Done()
-			prices, err := ex.GetPrices(nil)
+			prices, err := ex.GetPrices(ctx, nil)
 			if err != nil {
 				ps.logger.Error("prices: fetch error", "exchange", name, "error", err)
 				prices = make(map[string]float64)

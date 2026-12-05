@@ -86,7 +86,7 @@ func (s *SmartOrderService) CheckAndTrigger(ctx context.Context) {
 			"id", o.ID, "type", o.Type, "symbol", o.Symbol,
 			"side", o.Side, "price", currentPrice)
 
-		s.executeOrder(o)
+		s.executeOrder(ctx, o)
 	}
 }
 
@@ -151,7 +151,7 @@ func (s *SmartOrderService) checkTrailing(o models.SmartOrder, price float64) (b
 }
 
 // executeOrder розміщує market ордер на біржі і оновлює статус smart order.
-func (s *SmartOrderService) executeOrder(o models.SmartOrder) {
+func (s *SmartOrderService) executeOrder(ctx context.Context, o models.SmartOrder) {
 	exchangeName := o.Exchange
 	at, err := ResolveTrader(s.portfolio, s.enc, s.exchanges, o.UserID, o.CredentialID)
 	if err != nil {
@@ -182,7 +182,7 @@ func (s *SmartOrderService) executeOrder(o models.SmartOrder) {
 		return
 	}
 
-	placed, err := trader.PlaceOrder(creds, exchange.PlaceOrderRequest{
+	placed, err := trader.PlaceOrder(ctx, creds, exchange.PlaceOrderRequest{
 		Symbol:        o.Symbol,
 		Side:          exchange.OrderSide(o.Side),
 		Type:          exchange.OrderTypeMarket,

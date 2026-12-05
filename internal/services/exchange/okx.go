@@ -1,6 +1,7 @@
 package exchange
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -31,7 +32,7 @@ func NewOKX() *OKX { return &OKX{ctValCache: make(map[string]ctValEntry)} }
 
 // ctValFor batch-fetches contract sizes (ctVal) for the given instrument IDs.
 // Results are cached in memory with a 24-hour TTL — contract sizes rarely change.
-func (o *OKX) ctValFor(instIds []string) map[string]float64 {
+func (o *OKX) ctValFor(ctx context.Context, instIds []string) map[string]float64 {
 	result := make(map[string]float64, len(instIds))
 	var toFetch []string
 
@@ -53,7 +54,7 @@ func (o *OKX) ctValFor(instIds []string) map[string]float64 {
 			} `json:"data"`
 		}
 		reqURL := okxBaseURL + "/api/v5/public/instruments?instType=SWAP&instId=" + instId
-		if err := getPublic(reqURL, &instrResp); err == nil && instrResp.Code == "0" && len(instrResp.Data) > 0 {
+		if err := getPublic(ctx, reqURL, &instrResp); err == nil && instrResp.Code == "0" && len(instrResp.Data) > 0 {
 			if cv := parseFloat(instrResp.Data[0].CtVal); cv > 0 {
 				result[instId] = cv
 				o.ctValMu.Lock()
@@ -95,7 +96,7 @@ func (o *OKX) authHeaders(method, path, query string, creds Credentials) map[str
 	}
 }
 
-func (o *OKX) get(path string, params map[string]string, creds Credentials, dest interface{}) error {
+func (o *OKX) get(ctx context.Context, path string, params map[string]string, creds Credentials, dest interface{}) error {
 	query := ""
 	if len(params) > 0 {
 		vals := url.Values{}
@@ -106,12 +107,12 @@ func (o *OKX) get(path string, params map[string]string, creds Credentials, dest
 	}
 	fullURL := okxBaseURL + path + query
 	headers := o.authHeaders("GET", path, query, creds)
-	return getJSON(fullURL, headers, dest)
+	return getJSON(ctx, fullURL, headers, dest)
 }
 
 // --- Balances ---
 
-func (o *OKX) GetBalances(creds Credentials) ([]Balance, error) {
+func (o *OKX) GetBalances(ctx context.Context, creds Credentials) ([]Balance, error) {
 	totals := make(map[string]float64)
 
 	// 1. Trading account
@@ -125,7 +126,7 @@ func (o *OKX) GetBalances(creds Credentials) ([]Balance, error) {
 			} `json:"details"`
 		} `json:"data"`
 	}
-	if err := o.get("/api/v5/account/balance", nil, creds, &tradingResp); err != nil {
+	if err := o.get(ctx, "/api/v5/account/balance", nil, creds, &tradingResp); err != nil {
 		return nil, fmt.Errorf("okx: %w", err)
 	}
 	if tradingResp.Code != "0" {
@@ -151,7 +152,7 @@ func (o *OKX) GetBalances(creds Credentials) ([]Balance, error) {
 			Bal string `json:"bal"`
 		} `json:"data"`
 	}
-	if err := o.get("/api/v5/asset/balances", nil, creds, &fundingResp); err == nil && fundingResp.Code == "0" {
+	if err := o.get(ctx, "/api/v5/asset/balances", nil, creds, &fundingResp); err == nil && fundingResp.Code == "0" {
 		for _, a := range fundingResp.Data {
 			if v := parseFloat(a.Bal); v > 0 {
 				totals[a.Ccy] += v
@@ -176,7 +177,7 @@ func (o *OKX) GetBalances(creds Credentials) ([]Balance, error) {
 				TotalAmt string `json:"totalAmt"`
 			} `json:"data"`
 		}
-		if err := o.get(path, nil, creds, &earnResp); err == nil && earnResp.Code == "0" {
+		if err := o.get(ctx, path, nil, creds, &earnResp); err == nil && earnResp.Code == "0" {
 			for _, a := range earnResp.Data {
 				ccy := a.Ccy
 				if ccy == "" {
@@ -210,7 +211,7 @@ func (o *OKX) GetBalances(creds Credentials) ([]Balance, error) {
 
 // --- Open Positions ---
 
-func (o *OKX) GetOpenPositions(creds Credentials) ([]Position, error) {
+func (o *OKX) GetOpenPositions(ctx context.Context, creds Credentials) ([]Position, error) {
 	var resp struct {
 		Code string `json:"code"`
 		Data []struct {
@@ -229,7 +230,7 @@ func (o *OKX) GetOpenPositions(creds Credentials) ([]Position, error) {
 		} `json:"data"`
 	}
 
-	if err := o.get("/api/v5/account/positions", nil, creds, &resp); err != nil {
+	if err := o.get(ctx, "/api/v5/account/positions", nil, creds, &resp); err != nil {
 		return nil, fmt.Errorf("okx positions: %w", err)
 	}
 	if resp.Code != "0" {
@@ -243,7 +244,7 @@ func (o *OKX) GetOpenPositions(creds Credentials) ([]Position, error) {
 			instIds = append(instIds, p.InstId)
 		}
 	}
-	ctVals := o.ctValFor(instIds)
+	ctVals := o.ctValFor(ctx, instIds)
 
 	var result []Position
 	for _, p := range resp.Data {
@@ -375,7 +376,7 @@ func paginatePositionsHistory(fetch okxHistoryPageFetcher, startMs int64, pause 
 	return all, nil
 }
 
-func (o *OKX) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]ClosedTrade, error) {
+func (o *OKX) GetClosedTrades(ctx context.Context, creds Credentials, startMs, endMs int64) ([]ClosedTrade, error) {
 	items, err := paginatePositionsHistory(func(after string) (string, []okxPosHistItem, error) {
 		var resp struct {
 			Code string           `json:"code"`
@@ -385,7 +386,7 @@ func (o *OKX) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]Closed
 		if after != "" {
 			params["after"] = after
 		}
-		if err := o.get("/api/v5/account/positions-history", params, creds, &resp); err != nil {
+		if err := o.get(ctx, "/api/v5/account/positions-history", params, creds, &resp); err != nil {
 			return "", nil, err
 		}
 		return resp.Code, resp.Data, nil
@@ -416,7 +417,7 @@ func (o *OKX) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]Closed
 				Lever string `json:"lever"`
 			} `json:"data"`
 		}
-		if err := o.get("/api/v5/account/leverage-info", map[string]string{
+		if err := o.get(ctx, "/api/v5/account/leverage-info", map[string]string{
 			"instId":  k.instId,
 			"mgnMode": k.mgnMode,
 		}, creds, &levResp); err == nil && levResp.Code == "0" && len(levResp.Data) > 0 {
@@ -434,7 +435,7 @@ func (o *OKX) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]Closed
 			allInstIds = append(allInstIds, item.InstId)
 		}
 	}
-	ctValByInst := o.ctValFor(allInstIds)
+	ctValByInst := o.ctValFor(ctx, allInstIds)
 
 	var result []ClosedTrade
 	for _, item := range items {
@@ -510,7 +511,7 @@ func (o *OKX) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]Closed
 
 // --- Prices ---
 
-func (o *OKX) GetPrices(symbols []string) (map[string]float64, error) {
+func (o *OKX) GetPrices(ctx context.Context, symbols []string) (map[string]float64, error) {
 	url := okxBaseURL + "/api/v5/market/tickers?instType=SPOT"
 
 	var resp struct {
@@ -521,7 +522,7 @@ func (o *OKX) GetPrices(symbols []string) (map[string]float64, error) {
 		} `json:"data"`
 	}
 
-	if err := getPublic(url, &resp); err != nil {
+	if err := getPublic(ctx, url, &resp); err != nil {
 		return nil, fmt.Errorf("okx prices: %w", err)
 	}
 
@@ -541,7 +542,7 @@ func (o *OKX) GetPrices(symbols []string) (map[string]float64, error) {
 var _ SpotTrader = (*OKX)(nil)
 
 // GetRecentTrades повертає спот-угоди OKX (/api/v5/trade/fills).
-func (o *OKX) GetRecentTrades(creds Credentials, startMs, endMs int64) ([]SpotTrade, error) {
+func (o *OKX) GetRecentTrades(ctx context.Context, creds Credentials, startMs, endMs int64) ([]SpotTrade, error) {
 	var resp struct {
 		Code string `json:"code"`
 		Data []struct {
@@ -563,7 +564,7 @@ func (o *OKX) GetRecentTrades(creds Credentials, startMs, endMs int64) ([]SpotTr
 		"end":      fmt.Sprintf("%d", endMs),
 		"limit":    "100",
 	}
-	if err := o.get("/api/v5/trade/fills", params, creds, &resp); err != nil {
+	if err := o.get(ctx, "/api/v5/trade/fills", params, creds, &resp); err != nil {
 		return nil, fmt.Errorf("okx spot trades: %w", err)
 	}
 	if resp.Code != "0" {

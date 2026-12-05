@@ -9,6 +9,7 @@ package exchange
 // але параметри (включно з підписом) передаються у form-body POST-запиту.
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -18,8 +19,8 @@ import (
 // Compile-time перевірка що Binance реалізує Trader
 var _ Trader = (*Binance)(nil)
 
-func (b *Binance) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOrder, error) {
-	req, err := prepareOrder(req, binanceRules, false)
+func (b *Binance) PlaceOrder(ctx context.Context, creds Credentials, req PlaceOrderRequest) (PlacedOrder, error) {
+	req, err := prepareOrder(ctx, req, binanceRules, false)
 	if err != nil {
 		return PlacedOrder{}, err
 	}
@@ -46,7 +47,7 @@ func (b *Binance) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOr
 	endpoint := binanceOrderURL(req.Category)
 	headers := map[string]string{"X-MBX-APIKEY": creds.APIKey}
 
-	if err := postForm(endpoint, params, headers, &resp); err != nil {
+	if err := postForm(ctx, endpoint, params, headers, &resp); err != nil {
 		return PlacedOrder{}, fmt.Errorf("binance place order: %w", err)
 	}
 	if resp.Code != 0 && resp.Msg != "" {
@@ -66,7 +67,7 @@ func (b *Binance) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOr
 	}, nil
 }
 
-func (b *Binance) CancelOrder(creds Credentials, req CancelOrderRequest) error {
+func (b *Binance) CancelOrder(ctx context.Context, creds Credentials, req CancelOrderRequest) error {
 	ts := strconv.FormatInt(nowMs(), 10)
 
 	params := url.Values{}
@@ -84,7 +85,7 @@ func (b *Binance) CancelOrder(creds Credentials, req CancelOrderRequest) error {
 		Code int    `json:"code"`
 		Msg  string `json:"msg"`
 	}
-	if err := deleteJSON(endpoint, headers, &resp); err != nil {
+	if err := deleteJSON(ctx, endpoint, headers, &resp); err != nil {
 		return fmt.Errorf("binance cancel order: %w", err)
 	}
 	if resp.Code != 0 && resp.Msg != "" {
@@ -93,7 +94,7 @@ func (b *Binance) CancelOrder(creds Credentials, req CancelOrderRequest) error {
 	return nil
 }
 
-func (b *Binance) GetOrderStatus(creds Credentials, req CancelOrderRequest) (PlacedOrder, error) {
+func (b *Binance) GetOrderStatus(ctx context.Context, creds Credentials, req CancelOrderRequest) (PlacedOrder, error) {
 	ts := strconv.FormatInt(nowMs(), 10)
 
 	query := fmt.Sprintf("symbol=%s&orderId=%s&timestamp=%s",
@@ -115,7 +116,7 @@ func (b *Binance) GetOrderStatus(creds Credentials, req CancelOrderRequest) (Pla
 		Code        int    `json:"code"`
 		Msg         string `json:"msg"`
 	}
-	if err := getJSON(endpoint, headers, &resp); err != nil {
+	if err := getJSON(ctx, endpoint, headers, &resp); err != nil {
 		return PlacedOrder{}, fmt.Errorf("binance order status: %w", err)
 	}
 	if resp.Code != 0 && resp.Msg != "" {

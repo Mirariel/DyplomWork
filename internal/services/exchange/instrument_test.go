@@ -1,6 +1,7 @@
 package exchange
 
 import (
+	"context"
 	"errors"
 	"math"
 	"net/http"
@@ -125,17 +126,19 @@ func TestApplyRules_QuoteBuyUntouched(t *testing.T) {
 }
 
 func TestPrepareOrder_RulesUnavailable(t *testing.T) {
-	failing := func(string, OrderCategory) (InstrumentRules, error) { return InstrumentRules{}, errors.New("timeout") }
+	failing := func(context.Context, string, OrderCategory) (InstrumentRules, error) {
+		return InstrumentRules{}, errors.New("timeout")
+	}
 	req := PlaceOrderRequest{Symbol: "BTC", Side: OrderSideBuy, Type: OrderTypeMarket,
 		Category: OrderCategoryFutures, Quantity: 0.05}
 
 	// Binance / Bybit: ордер іде як є
-	got, err := prepareOrder(req, failing, false)
+	got, err := prepareOrder(context.Background(), req, failing, false)
 	if err != nil || got.rules != nil {
 		t.Errorf("soft: err=%v rules=%v", err, got.rules)
 	}
 	// OKX swap: без ctVal не відправляємо
-	if _, err := prepareOrder(req, failing, true); err == nil {
+	if _, err := prepareOrder(context.Background(), req, failing, true); err == nil {
 		t.Error("okx swap without rules must fail")
 	}
 }
@@ -149,7 +152,7 @@ func TestFetchBinanceRules(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	all, err := fetchBinanceRules(srv.URL, "binance|spot|")
+	all, err := fetchBinanceRules(context.Background(), srv.URL, "binance|spot|")
 	if err != nil {
 		t.Fatal(err)
 	}

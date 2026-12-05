@@ -121,7 +121,7 @@ func (s *Server) Run(ctx context.Context) {
 				wg.Add(1)
 				go func(userID int64, clients []*Client) {
 					defer wg.Done()
-					s.broadcastToUser(userID, spotPrices, spotPricesByExchange, topSymbols)
+					s.broadcastToUser(ctx, userID, spotPrices, spotPricesByExchange, topSymbols)
 				}(userID, clients)
 			}
 			wg.Wait()
@@ -129,7 +129,7 @@ func (s *Server) Run(ctx context.Context) {
 	}
 }
 
-func (s *Server) broadcastToUser(userID int64, spotPrices map[string]float64, spotPricesByExchange map[string]map[string]float64, topSymbols []string) {
+func (s *Server) broadcastToUser(ctx context.Context, userID int64, spotPrices map[string]float64, spotPricesByExchange map[string]map[string]float64, topSymbols []string) {
 	creds, err := s.getUserCredentials(userID)
 	if err != nil || len(creds) == 0 {
 		return
@@ -150,7 +150,7 @@ func (s *Server) broadcastToUser(userID int64, spotPrices map[string]float64, sp
 			if !ok {
 				return
 			}
-			rawPositions, err := ex.GetOpenPositions(c.creds)
+			rawPositions, err := ex.GetOpenPositions(ctx, c.creds)
 			if err != nil {
 				s.logger.Error("ws: positions error", "user_id", userID, "exchange", c.exchange, "error", err)
 				return
