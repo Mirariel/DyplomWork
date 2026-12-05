@@ -296,15 +296,17 @@ DyplomWork/
 │   ├── nginx.conf              — SPA, проксі /api /ws /health → api-gateway:8080, no-store для index.html
 │   └── src/
 │       ├── App.tsx             — React.lazy (10 сторінок) + route guards
-│       ├── api.ts              — типізований API-клієнт
+│       ├── api/                — типізований API-клієнт: client (axios + JWT), auth, portfolio, sync,
+│       │                         orders, bots, analytics; index.ts реекспортує все (`from '../api'`)
 │       ├── ws.ts               — useWebSocket (auto-reconnect 3 с, подія synced → invalidate)
 │       ├── context/AuthContext.tsx
-│       ├── lib/                — format.ts (fmt$, calcRoi, calcRR), side.ts, useAppliedFilter.ts, pagination.ts
+│       ├── lib/                — format.ts (fmt$, fmtPct, fmtPrice, fmtDateTime, calcRoi, calcRR), side.ts, useAppliedFilter.ts, pagination.ts
 │       ├── components/         — Layout, PositionsTable, StatsPanel, SymbolPanel, PriceChart, CoinModal,
 │       │                         AccountSelect (вибір акаунта), ExchangeSelector, AiAdvisor, Pagination
 │       ├── orders/             — єдина форма ордерів: types, zod-схеми, OKX-адаптер, компоненти, тести
 │       └── pages/              — Login, Register, Dashboard, Portfolio, FuturesPositions, Orders,
 │                                 GridBots, DCABots, Analytics, Settings
+│                                 (portfolio/ — вкладки сторінки Portfolio і спільні дрібні компоненти)
 │
 ├── monitoring/                 — prometheus.yml (4 цілі), Grafana provisioning + дашборд
 ├── Dockerfile                  — golang:1.26-alpine → alpine:3.20, усі бінарники в одному образі

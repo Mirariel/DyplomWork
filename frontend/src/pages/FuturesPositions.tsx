@@ -8,21 +8,8 @@ import StatsPanel from '../components/StatsPanel'
 import Pagination from '../components/Pagination'
 import { pageToOffset } from '../lib/pagination'
 import { isLong } from '../lib/side'
-import { fmt$, fmtDate, fmtPct, parseLeverage, calcRoi, calcRR } from '../lib/format'
+import { fmt$, fmtDate, fmtPct, parseLeverage, calcRoi, calcRR, fmtNum, fmtPrice } from '../lib/format'
 import { useAppliedFilter } from '../lib/useAppliedFilter'
-
-function fmt(n: number, decimals = 2) {
-  return n.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
-}
-
-/** Compact price: trim trailing zeros but keep at least 2 decimals for small values */
-function fmtPrice(n: number) {
-  if (n === 0) return '0'
-  const abs = Math.abs(n)
-  const dec = abs < 1 ? 6 : abs < 100 ? 4 : 2
-  const s = n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: dec })
-  return s.replace(/(\.\d{2}\d*?)0+$/, '$1')
-}
 
 const OPEN_PAGE_SIZE = 8
 const HISTORY_PAGE_SIZE = 10
@@ -118,7 +105,7 @@ function OpenPositionsPanel() {
         <div className="flex items-center gap-3">
           <h2 className="text-sm font-semibold text-white">Open Positions</h2>
           <span className={`text-sm font-bold ${totalPnl >= 0 ? 'text-green-400' : 'text-red-400'}`}>
-            {totalPnl >= 0 ? '+' : ''}{fmt(totalPnl)} USDT
+            {totalPnl >= 0 ? '+' : ''}{fmtNum(totalPnl)} USDT
           </span>
           <span className="text-xs text-slate-500">{positions.length} pos</span>
         </div>

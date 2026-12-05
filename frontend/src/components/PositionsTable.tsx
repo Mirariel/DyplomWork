@@ -1,5 +1,5 @@
 import { isLong } from '../lib/side'
-import { fmt$, fmtPct, calcRoi } from '../lib/format'
+import { fmt$, fmtPct, calcRoi, fmtPrice } from '../lib/format'
 
 // ─── Common row type ─────────────────────────────────────────────────────────
 
@@ -21,14 +21,6 @@ export interface PosRow {
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-
-function fmtPrice(n: number) {
-  if (n === 0) return '0'
-  const abs = Math.abs(n)
-  const dec = abs < 1 ? 6 : abs < 100 ? 4 : 2
-  const s = n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: dec })
-  return s.replace(/(\.\d{2}\d*?)0+$/, '$1')
-}
 
 function fmtCompact(n: number) {
   if (n === 0) return '$0'

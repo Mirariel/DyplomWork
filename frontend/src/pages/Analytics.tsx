@@ -2,13 +2,9 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { getSummary, getCoins, getArbitrage } from '../api'
+import { fmt$, fmtPercent } from '../lib/format'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-
-const fmt$ = (v: number) =>
-  `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-
-const fmtPct = (v: number) => `${v.toFixed(2)}%`
 
 // ─── Stat card ────────────────────────────────────────────────────────────────
 
@@ -62,7 +58,7 @@ function TradeSummarySection() {
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
       <StatCard label="Total Trades" value={String(data.total_trades)} />
-      <StatCard label="Win Rate" value={fmtPct(data.winrate)} />
+      <StatCard label="Win Rate" value={fmtPercent(data.winrate)} />
       <StatCard label="Total PnL" value={fmt$(data.total_realized_pnl)} positive={data.total_realized_pnl >= 0} />
       <StatCard label="Avg PnL" value={fmt$(data.avg_pnl)} positive={data.avg_pnl >= 0} />
       <StatCard label="Best Trade" value={fmt$(data.best_trade)} positive />
@@ -120,7 +116,7 @@ function CoinPerformanceSection() {
                 <td className="px-4 py-3 font-medium text-white">{c.symbol}</td>
                 <td className="px-4 py-3 text-slate-300 capitalize">{c.exchange}</td>
                 <td className="px-4 py-3 text-slate-300">{c.total_trades}</td>
-                <td className="px-4 py-3 text-slate-300">{fmtPct(c.winrate)}</td>
+                <td className="px-4 py-3 text-slate-300">{fmtPercent(c.winrate)}</td>
                 <td
                   className={`px-4 py-3 font-medium ${
                     c.total_pnl >= 0 ? 'text-green-400' : 'text-red-400'
@@ -237,7 +233,7 @@ function ArbitrageSection() {
                     <td
                       className={`px-4 py-3 font-medium ${spreadColor(opp.spread_pct)}`}
                     >
-                      {fmtPct(opp.spread_pct)}
+                      {fmtPercent(opp.spread_pct)}
                     </td>
                   </tr>
                 ))
