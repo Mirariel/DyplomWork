@@ -81,7 +81,7 @@ func main() {
 	}
 
 	// ── Scheduler ─────────────────────────────────────────────────────────────
-	sched := scheduler.New(logger)
+	sched := scheduler.New(logger).WithLocker(svc.Locker(redisClient), "market-data")
 	sched.Register(
 		scheduler.Job{
 			Name:     "prices",
@@ -103,8 +103,9 @@ func main() {
 		},
 		// sync-live: lightweight sync (positions + balances) for users with active WS
 		scheduler.Job{
-			Name:     "sync-live",
-			Interval: cfg.SyncLiveInterval,
+			Name:      "sync-live",
+			Interval:  cfg.SyncLiveInterval,
+			Exclusive: true,
 			Fn: func(_ context.Context) {
 				ids := getActiveUserIDs()
 				if len(ids) == 0 {
@@ -135,8 +136,9 @@ func main() {
 		},
 		// sync-deep: full sync (history + spot trades) for ALL users with credentials
 		scheduler.Job{
-			Name:     "sync-deep",
-			Interval: cfg.SyncDeepInterval,
+			Name:      "sync-deep",
+			Interval:  cfg.SyncDeepInterval,
+			Exclusive: true,
 			Fn: func(_ context.Context) {
 				syncService.SyncAllUsers()
 				// Notify each synced user
