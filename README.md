@@ -12,7 +12,7 @@
 ## Швидкий старт
 
 ```bash
-cp .env.example .env          # заповнити JWT_SECRET і APP_KEY (рівно 32 символи)
+cp .env.example .env          # заповнити JWT_SECRET (від 32 символів) і APP_KEY (рівно 32)
 docker compose up --build -d  # 11 контейнерів, міграції застосовуються автоматично
 ```
 

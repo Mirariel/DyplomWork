@@ -391,17 +391,45 @@ Prometheus метрики (text/plain format).
 Список ботів поточного користувача.
 
 ### GET /api/bots/:id
-Деталі бота + grid рівні.
+Бот і всі його рівні сітки:
+```json
+{
+  "bot": {
+    "id": 3, "exchange": "binance", "symbol": "BTC", "status": "running",
+    "price_low": 60000, "price_high": 70000, "grids": 10, "qty_per_grid": 0.001,
+    "total_profit": 1.25,
+    "error_message": "level 4: 5 failed attempts, cancelled"
+  },
+  "grids": [
+    { "id": 41, "level": 5, "price": 65000, "side": "sell", "status": "open",
+      "entry_price": 64000, "exchange_order_id": "123456", "attempts": 0 },
+    { "id": 40, "level": 4, "price": 64000, "side": "buy", "status": "pending",
+      "attempts": 2, "last_error": "insufficient balance" }
+  ]
+}
+```
+
+| Поле рівня | Опис |
+|---|---|
+| level | Номер рівня, 0 — `price_low`, `grids` — `price_high` |
+| status | `pending` (ще не виставлений або чекає повтору), `open`, `filled`, `cancelled` |
+| entry_price | Лише у sell, виставленого після купівлі ботом: ціна тієї купівлі |
+| attempts / last_error | Невдалі спроби виставити ордер і остання помилка біржі |
+
+`error_message` бота: попередження, поки бот `running` (рівень скасовано після 5 спроб), або
+причина статусу `error`.
 
 ### POST /api/bots/:id/start
-Запустити бота (status → running). Сторона кожного рівня визначається за поточною ціною
-**біржі бота**; ордери виставляються на всі рівні, крім поточного.
+Запустити бота (status → running). Рівні сітки: `grids + 1` ціна від `price_low` до `price_high`.
+Сторона рівня визначається за поточною ціною **біржі бота** (нижче — buy, вище — sell), рівень,
+найближчий до ціни, лишається порожнім. Відповідь: `{"status":"running","id":3,"current_price":65120}`.
 
 ### POST /api/bots/:id/stop
 Зупинити бота (status → stopped, скасовує відкриті ордери; рядки `orders` → `cancelled`).
+Працює і для бота в статусі `error`.
 
 ### DELETE /api/bots/:id
-Видалити бота (можна тільки зупиненого).
+Видалити бота. **409** `stop the bot before deleting`, якщо бот запущений.
 
 ---
 
@@ -410,8 +438,11 @@ Prometheus метрики (text/plain format).
 | Статус | Опис |
 |---|---|
 | `stopped` | Не активний |
-| `running` | Активний, моніторить ціну |
-| `error` | Помилка при виставленні ордеру |
+| `running` | Активний: кожні 10 с перевіряє ордери, виставляє зустрічні, повторює невдалі рівні |
+| `error` | Помилка налаштування, яку не виправить повтор: немає активного ключа, біржа без торгівлі через API (`error_message`). Виправити і запустити знову |
+
+**Прибуток** (`total_profit`) рахується лише при виконанні sell з `entry_price`:
+`(ціна продажу − entry_price) × кількість`. Деталі логіки — `docs/trading-guide.md`.
 
 ---
 
