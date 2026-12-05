@@ -227,6 +227,10 @@ function BotCard({ bot }: { bot: Bot }) {
   })
 
   const isRunning = bot.status === 'running'
+  // Поточна сітка: ордери, що висять на біржі або чекають повтору (без історії виконаних)
+  const activeLevels = (botDetail?.grid_levels ?? []).filter(
+    (gl) => gl.status === 'open' || gl.status === 'pending',
+  ).sort((a, b) => b.level - a.level) // вгорі найвища ціна
 
   return (
     <div className="bg-slate-800 rounded-xl border border-slate-700 overflow-hidden">
@@ -311,7 +315,7 @@ function BotCard({ bot }: { bot: Bot }) {
             <div className="py-4">
               <Spinner />
             </div>
-          ) : !botDetail.grid_levels || botDetail.grid_levels.length === 0 ? (
+          ) : activeLevels.length === 0 ? (
             <p className="px-5 py-4 text-sm text-slate-500">No grid levels yet.</p>
           ) : (
             <div className="overflow-x-auto">
@@ -326,7 +330,7 @@ function BotCard({ bot }: { bot: Bot }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {botDetail.grid_levels.map((gl) => (
+                  {activeLevels.map((gl) => (
                     <tr
                       key={gl.id}
                       className="border-b border-slate-700/50 hover:bg-slate-700/30 transition-colors"

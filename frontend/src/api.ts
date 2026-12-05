@@ -438,8 +438,11 @@ export const createBot = (data: CreateBotPayload) =>
 export const listBots = () =>
   api.get<Bot[]>('/bots').then((r) => r.data)
 
+// API: { bot, grids } — збираємо в Bot з grid_levels
 export const getBot = (id: number) =>
-  api.get<Bot>(`/bots/${id}`).then((r) => r.data)
+  api
+    .get<{ bot: Bot; grids: GridLevel[] }>(`/bots/${id}`)
+    .then((r) => ({ ...r.data.bot, grid_levels: r.data.grids ?? [] }))
 
 export const startBot = (id: number) =>
   api.post(`/bots/${id}/start`).then((r) => r.data)
