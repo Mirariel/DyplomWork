@@ -68,6 +68,11 @@ type PlaceOrderRequest struct {
 	// Формат сумісний з усіма адаптерами: до 32 символів [a-z0-9].
 	// Binance: newClientOrderId, OKX: clOrdId, Bybit: orderLinkId.
 	ClientOrderID string
+
+	// Заповнює applyRules: правила інструмента й кількість в одиницях ордера
+	// (контракти для OKX swap). nil — ордер не підганявся.
+	rules    *InstrumentRules
+	orderQty float64
 }
 
 // CancelOrderRequest — параметри для скасування ордеру.

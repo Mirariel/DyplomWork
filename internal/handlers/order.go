@@ -162,6 +162,7 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 	}
 
 	_ = h.orders.UpdateStatus(dbOrder.ID, placed.OrderID, string(placed.Status), placed.FilledQty, placed.AvgPrice)
+	_ = h.orders.SetPlacedQtyPrice(dbOrder.ID, placed.Quantity, placed.Price)
 
 	h.logger.Info("order: placed",
 		"user_id", userID, "exchange", exchangeName,
@@ -171,7 +172,12 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 	dbOrder.Status = string(placed.Status)
 	dbOrder.FilledQty = placed.FilledQty
 	dbOrder.AvgPrice = placed.AvgPrice
-	dbOrder.Quantity = quantity
+	if placed.Quantity > 0 {
+		dbOrder.Quantity = placed.Quantity
+	}
+	if placed.Price > 0 {
+		dbOrder.Price = placed.Price
+	}
 	return c.Status(fiber.StatusCreated).JSON(dbOrder)
 }
 

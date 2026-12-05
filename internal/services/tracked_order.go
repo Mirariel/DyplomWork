@@ -52,6 +52,7 @@ func placeTrackedOrder(
 		return placed, err
 	}
 	_ = orders.UpdateStatus(dbOrder.ID, placed.OrderID, string(placed.Status), placed.FilledQty, placed.AvgPrice)
+	_ = orders.SetPlacedQtyPrice(dbOrder.ID, placed.Quantity, placed.Price)
 	return placed, nil
 }
 

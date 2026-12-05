@@ -74,6 +74,22 @@ type PlaceOrderRequest struct {
 | `ClientOrderID` | `newClientOrderId` | `clOrdId` | `orderLinkId` |
 | `QuoteAmount` | `quoteOrderQty` | `tgtCcy=quote_ccy` | `marketUnit=quoteCoin` |
 
+#### Округлення під правила інструмента (`instrument.go`)
+
+Перед відправкою `PlaceOrder` підганяє ордер під правила біржі (кеш у пам'яті, 6 год):
+
+| | Binance | OKX | Bybit |
+|---|---|---|---|
+| Джерело | `/api/v3/exchangeInfo`, `/fapi/v1/exchangeInfo` | `/api/v5/public/instruments` | `/v5/market/instruments-info` |
+| Крок ціни | `PRICE_FILTER.tickSize` | `tickSz` | `priceFilter.tickSize` |
+| Крок / мінімум кількості | `LOT_SIZE.stepSize` / `minQty` | `lotSz` / `minSz` | `qtyStep` (spot: `basePrecision`) / `minOrderQty` |
+
+- Кількість округлюється **вниз** до кроку, ціна limit — до найближчого кроку; рядки в тілі запиту мають точність кроку.
+- **OKX swap**: `Quantity` (монети) ділиться на `ctVal` → `sz` у контрактах (BTC-USDT-SWAP: 1 контракт = 0.01 BTC). `GetOrderStatus` переводить `sz` / `accFillSz` назад у монети.
+- Кількість менша за мінімум біржі → помилка до запиту на біржу (ордер `rejected` з поясненням).
+- Правила недоступні (мережа) → ордер іде як є; для OKX swap — помилка (без `ctVal` одиниці були б неправильні).
+- `PlacedOrder.Quantity` / `Price` — уже округлені; `orders.quantity` / `price` оновлюються ними (`SetPlacedQtyPrice`).
+
 ### Credentials
 ```go
 type Credentials struct {

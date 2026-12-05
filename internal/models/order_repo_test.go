@@ -200,3 +200,29 @@ func TestOrderRepository_ListOpen(t *testing.T) {
 		t.Errorf("ListOpenManual: got %v, want %v", g, want)
 	}
 }
+
+// Після округлення біржею зберігаємо відправлені кількість і ціну; нулі не затирають.
+func TestOrderRepository_SetPlacedQtyPrice(t *testing.T) {
+	truncateAll(t)
+	user := createTestUser(t, "o_qty")
+	repo := models.NewOrderRepository(testDB)
+
+	o := newTestOrder(t, user.ID)
+	o.Quantity = 0.000769231
+	o.Price = 65432.1789
+	_ = repo.Create(o)
+
+	if err := repo.SetPlacedQtyPrice(o.ID, 0.00076, 65432.18); err != nil {
+		t.Fatalf("SetPlacedQtyPrice: %v", err)
+	}
+	got, _ := repo.GetByID(o.ID, user.ID)
+	if got.Quantity != 0.00076 || got.Price != 65432.18 {
+		t.Errorf("qty=%v price=%v", got.Quantity, got.Price)
+	}
+
+	_ = repo.SetPlacedQtyPrice(o.ID, 0, 0)
+	got, _ = repo.GetByID(o.ID, user.ID)
+	if got.Quantity != 0.00076 || got.Price != 65432.18 {
+		t.Errorf("zeros overwrote: qty=%v price=%v", got.Quantity, got.Price)
+	}
+}

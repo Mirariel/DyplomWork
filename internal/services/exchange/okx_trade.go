@@ -19,6 +19,10 @@ import (
 var _ Trader = (*OKX)(nil)
 
 func (o *OKX) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOrder, error) {
+	req, err := prepareOrder(req, okxRules, req.Category == OrderCategoryFutures)
+	if err != nil {
+		return PlacedOrder{}, err
+	}
 	path := "/api/v5/trade/order"
 
 	body := okxOrderBody(req)
@@ -135,15 +139,24 @@ func (o *OKX) GetOrderStatus(creds Credentials, req CancelOrderRequest) (PlacedO
 	}
 
 	d := resp.Data[0]
+	// swap: sz / accFillSz — у контрактах; назовні віддаємо монети
+	mult := 1.0
+	if req.Category == OrderCategoryFutures {
+		r, err := okxRules(req.Symbol, req.Category)
+		if err != nil {
+			return PlacedOrder{}, fmt.Errorf("okx order status: %w", err)
+		}
+		mult = r.ContractValue
+	}
 	return PlacedOrder{
 		OrderID:   d.OrdId,
 		Symbol:    req.Symbol,
 		Side:      OrderSide(d.Side),
 		Type:      OrderType(d.OrdType),
 		Category:  req.Category,
-		Quantity:  parseFloat(d.Sz),
+		Quantity:  parseFloat(d.Sz) * mult,
 		Price:     parseFloat(d.Px),
-		FilledQty: parseFloat(d.AccFillSz),
+		FilledQty: parseFloat(d.AccFillSz) * mult,
 		AvgPrice:  parseFloat(d.AvgPx),
 		Status:    okxNormalizeStatus(d.State),
 	}, nil
@@ -201,7 +214,7 @@ func okxOrderBody(req PlaceOrderRequest) map[string]string {
 		"tdMode":  okxTradeMode(req.Category),
 		"side":    string(req.Side),
 		"ordType": okxOrderType(req.Type),
-		"sz":      fmt.Sprintf("%.8f", req.Quantity),
+		"sz":      req.qtyString(),
 	}
 	if req.IsQuoteBuy() {
 		body["sz"] = fmt.Sprintf("%.2f", req.QuoteAmount)
@@ -214,7 +227,7 @@ func okxOrderBody(req PlaceOrderRequest) map[string]string {
 		body["clOrdId"] = req.ClientOrderID
 	}
 	if req.Type == OrderTypeLimit {
-		body["px"] = fmt.Sprintf("%.8f", req.Price)
+		body["px"] = req.priceString()
 	}
 	return body
 }

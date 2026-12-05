@@ -126,6 +126,18 @@ func (r *OrderRepository) UpdateStatus(id int64, exchangeOrderID, status string,
 	return err
 }
 
+// SetPlacedQtyPrice — кількість і ціна, як їх прийняла біржа (після округлення
+// до кроку лоту / ціни). Нулі не перезаписують збережене.
+func (r *OrderRepository) SetPlacedQtyPrice(id int64, quantity, price float64) error {
+	_, err := r.db.Exec(`
+		UPDATE orders
+		SET quantity = IF(? > 0, ?, quantity), price = IF(? > 0, ?, price)
+		WHERE id = ?`,
+		quantity, quantity, price, price, id,
+	)
+	return err
+}
+
 // UpdateStatusByExchangeID — оновлення ордера акаунту за id біржового ордера
 // (ордери ботів: статус дізнаємось опитуванням біржі). filled_qty / avg_price
 // не перезаписуються нулями, якщо біржа їх не віддала.
