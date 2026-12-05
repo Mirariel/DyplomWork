@@ -1,6 +1,8 @@
 package models_test
 
 import (
+	"database/sql"
+	"errors"
 	"testing"
 
 	"github.com/okochadmytro/tradetracker/internal/models"
@@ -185,5 +187,53 @@ func TestBotRepository_Grids(t *testing.T) {
 	open, _ = repo.ListOpenGrids(b.ID)
 	if len(open) != 0 {
 		t.Errorf("ListOpenGrids after CancelAll: got %d, want 0", len(open))
+	}
+}
+
+func TestBotRepository_Delete(t *testing.T) {
+	truncateAll(t)
+	user := createTestUser(t, "bdel")
+	repo := models.NewBotRepository(testDB)
+
+	b := newTestBot(t, user.ID)
+	if err := repo.Create(b); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	// Запущеного не видаляємо
+	if err := repo.SetStatus(b.ID, "running", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Delete(b.ID); !errors.Is(err, models.ErrBotRunning) {
+		t.Fatalf("Delete running: got %v, want ErrBotRunning", err)
+	}
+
+	// Ордер бота: FK orders.bot_id без CASCADE — після видалення ордер лишається
+	if _, err := testDB.Exec(`
+		INSERT INTO orders (credential_id, market_id, bot_id, side, type, quantity, status)
+		VALUES (?, ?, ?, 'buy', 'limit', 0.1, 'filled')`,
+		*b.CredentialID, b.MarketID, b.ID); err != nil {
+		t.Fatalf("insert order: %v", err)
+	}
+
+	if err := repo.SetStatus(b.ID, "stopped", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Delete(b.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := repo.GetByID(b.ID, user.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("GetByID after delete: got %v, want ErrNoRows", err)
+	}
+	if list, _ := repo.ListByUser(user.ID); len(list) != 0 {
+		t.Errorf("ListByUser after delete: got %d bots, want 0", len(list))
+	}
+	var orders int
+	if err := testDB.Get(&orders, `SELECT COUNT(*) FROM orders WHERE bot_id = ?`, b.ID); err != nil || orders != 1 {
+		t.Errorf("bot orders after delete: got %d (%v), want 1", orders, err)
+	}
+	// Повторне видалення — ErrNoRows
+	if err := repo.Delete(b.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("second Delete: got %v, want ErrNoRows", err)
 	}
 }

@@ -1,6 +1,7 @@
 package models
 
 import (
+	"errors"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -57,7 +58,8 @@ const gridBotSelect = `
 	FROM bots b
 	JOIN grid_bot_configs g ON g.bot_id = b.id
 	JOIN api_credentials c  ON c.id = b.credential_id
-	JOIN markets m          ON m.id = b.market_id`
+	JOIN markets m          ON m.id = b.market_id
+	WHERE b.deleted_at IS NULL`
 
 const botGridColumns = `id, bot_id, level, price, entry_price, side, exchange_order_id, status, attempts, last_error, filled_at, created_at, updated_at`
 
@@ -115,7 +117,7 @@ func (r *BotRepository) Create(b *Bot) error {
 // GetByID повертає бота що належить user.
 func (r *BotRepository) GetByID(id, userID int64) (*Bot, error) {
 	var b Bot
-	err := r.db.Get(&b, gridBotSelect+" WHERE b.id = ? AND c.user_id = ?", id, userID)
+	err := r.db.Get(&b, gridBotSelect+" AND b.id = ? AND c.user_id = ?", id, userID)
 	return &b, err
 }
 
@@ -123,14 +125,14 @@ func (r *BotRepository) GetByID(id, userID int64) (*Bot, error) {
 func (r *BotRepository) ListByUser(userID int64) ([]Bot, error) {
 	bots := make([]Bot, 0)
 	err := r.db.Select(&bots,
-		gridBotSelect+" WHERE c.user_id = ? ORDER BY b.created_at DESC", userID)
+		gridBotSelect+" AND c.user_id = ? ORDER BY b.created_at DESC", userID)
 	return bots, err
 }
 
 // ListRunning повертає всі запущені боти (для фонового сервісу).
 func (r *BotRepository) ListRunning() ([]Bot, error) {
 	var bots []Bot
-	err := r.db.Select(&bots, gridBotSelect+" WHERE b.status = 'running'")
+	err := r.db.Select(&bots, gridBotSelect+" AND b.status = 'running'")
 	return bots, err
 }
 
@@ -258,4 +260,30 @@ func (r *BotRepository) CancelAllGrids(botID int64) error {
 // ResolveCredential — див. ResolveCredentialID.
 func (r *BotRepository) ResolveCredential(userID int64, exchange string, requested int64) (int64, error) {
 	return ResolveCredentialID(r.db, userID, exchange, requested)
+}
+
+// ErrBotRunning — запущеного бота не можна видалити: спершу Stop.
+var ErrBotRunning = errors.New("stop the bot before deleting")
+
+// Delete позначає бота видаленим (deleted_at). Ордери бота лишаються в історії
+// (orders.bot_id), рівні й конфіг теж — бот лише зникає зі списків і вибірок.
+func (r *BotRepository) Delete(id int64) error { return deleteBot(r.db, id) }
+
+func deleteBot(db *sqlx.DB, id int64) error {
+	res, err := db.Exec(`
+		UPDATE bots SET deleted_at = NOW()
+		WHERE id = ? AND deleted_at IS NULL AND status <> 'running'`, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 1 {
+		return nil
+	}
+	var status string
+	if err := db.Get(&status, `SELECT status FROM bots WHERE id = ? AND deleted_at IS NULL`, id); err != nil {
+		return err // sql.ErrNoRows — вже видалений або не існує
+	}
+	return ErrBotRunning
 }
