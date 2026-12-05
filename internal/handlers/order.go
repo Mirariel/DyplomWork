@@ -57,20 +57,16 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 
 	var req placeOrderRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
+		return fail(c, fiber.StatusBadRequest, "invalid body")
 	}
 	if err := validator.Validate(&req); err != nil {
-		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusUnprocessableEntity, err.Error())
 	}
 	if req.Type == "limit" && req.Price <= 0 {
-		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{
-			"error": "price is required for limit orders",
-		})
+		return fail(c, fiber.StatusUnprocessableEntity, "price is required for limit orders")
 	}
 	if req.Quantity <= 0 && req.AmountPct <= 0 {
-		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{
-			"error": "quantity or amount_pct is required",
-		})
+		return fail(c, fiber.StatusUnprocessableEntity, "quantity or amount_pct is required")
 	}
 
 	// Знаходимо credentials за ID
@@ -85,7 +81,7 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 	if req.AmountPct > 0 {
 		balances, err := ex.GetBalances(creds)
 		if err != nil {
-			return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": "failed to fetch balance: " + err.Error()})
+			return fail(c, fiber.StatusBadGateway, "failed to fetch balance: "+err.Error())
 		}
 		// Вирахувати загальний баланс у USD через ціни
 		symbols := make([]string, 0, len(balances))
@@ -100,7 +96,7 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 			}
 		}
 		if totalUSD <= 0 {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "balance is zero"})
+			return fail(c, fiber.StatusBadRequest, "balance is zero")
 		}
 		amountUSD := totalUSD * req.AmountPct / 100
 		// Визначаємо ціну для конвертації USD → quantity
@@ -116,9 +112,7 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 			}
 		}
 		if targetPrice <= 0 {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "cannot determine current price for % calculation",
-			})
+			return fail(c, fiber.StatusBadRequest, "cannot determine current price for % calculation")
 		}
 		quantity = amountUSD / targetPrice
 	}
@@ -148,7 +142,7 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 		Status:        "new",
 	}
 	if err := h.orders.Create(dbOrder); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "db error"})
+		return fail(c, fiber.StatusInternalServerError, "db error")
 	}
 
 	placed, err := trader.PlaceOrder(creds, exchange.PlaceOrderRequest{
@@ -164,7 +158,7 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 		h.logger.Error("order: place failed",
 			"user_id", userID, "exchange", exchangeName, "symbol", req.Symbol, "error", err)
 		_ = h.orders.MarkFailed(dbOrder.ID, err.Error())
-		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusBadGateway, err.Error())
 	}
 
 	_ = h.orders.UpdateStatus(dbOrder.ID, placed.OrderID, string(placed.Status), placed.FilledQty, placed.AvgPrice)
@@ -186,22 +180,18 @@ func (h *OrderHandler) CancelOrder(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 
 	dbOrder, err := h.orders.GetByID(int64(id), userID)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "order not found"})
+		return fail(c, fiber.StatusNotFound, "order not found")
 	}
 	if dbOrder.Status == "filled" || dbOrder.Status == "cancelled" || dbOrder.Status == "rejected" {
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
-			"error": "order is already " + dbOrder.Status,
-		})
+		return fail(c, fiber.StatusConflict, "order is already "+dbOrder.Status)
 	}
 	if dbOrder.ExchangeOrderID == "" {
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
-			"error": "order has no exchange order ID (may still be pending)",
-		})
+		return fail(c, fiber.StatusConflict, "order has no exchange order ID (may still be pending)")
 	}
 
 	// Схема v4: ордер завжди належить конкретному акаунту (credential_id)
@@ -233,7 +223,7 @@ func (h *OrderHandler) CancelOrder(c *fiber.Ctx) error {
 				"status": live.Status,
 			})
 		}
-		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusBadGateway, err.Error())
 	}
 
 	if err := h.orders.UpdateStatus(dbOrder.ID, dbOrder.ExchangeOrderID, "cancelled", dbOrder.FilledQty, dbOrder.AvgPrice); err != nil {
@@ -247,12 +237,12 @@ func (h *OrderHandler) GetOrder(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 
 	dbOrder, err := h.orders.GetByID(int64(id), userID)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "order not found"})
+		return fail(c, fiber.StatusNotFound, "order not found")
 	}
 	if dbOrder.ExchangeOrderID == "" {
 		return c.JSON(dbOrder)
@@ -303,7 +293,7 @@ func (h *OrderHandler) ListOrders(c *fiber.Ctx) error {
 	if status == "open" {
 		orders, err := h.orders.ListOpenByUser(userID, credIDs)
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return fail(c, fiber.StatusInternalServerError, err.Error())
 		}
 		return c.JSON(orders)
 	}
@@ -312,7 +302,7 @@ func (h *OrderHandler) ListOrders(c *fiber.Ctx) error {
 		if len(credIDs) > 0 {
 			orders, err := h.orders.ListByCredentialIDs(userID, credIDs)
 			if err != nil {
-				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+				return fail(c, fiber.StatusInternalServerError, err.Error())
 			}
 			return c.JSON(orders)
 		}
@@ -320,7 +310,7 @@ func (h *OrderHandler) ListOrders(c *fiber.Ctx) error {
 
 	orders, err := h.orders.ListByUser(userID, status)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(orders)
 }
@@ -329,10 +319,10 @@ func (h *OrderHandler) ListOrders(c *fiber.Ctx) error {
 func (h *OrderHandler) accountError(c *fiber.Ctx, err error) error {
 	switch {
 	case errors.Is(err, exchange.ErrNoCredentials):
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "credentials not found or inactive"})
+		return fail(c, fiber.StatusBadRequest, "credentials not found or inactive")
 	case errors.Is(err, services.ErrUnknownExchange), errors.Is(err, services.ErrTradingNotSupported):
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusBadRequest, err.Error())
 	}
 	h.logger.Error("order: account unavailable", "user_id", middleware.GetUserID(c), "error", err)
-	return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "credentials unavailable"})
+	return fail(c, fiber.StatusInternalServerError, "credentials unavailable")
 }

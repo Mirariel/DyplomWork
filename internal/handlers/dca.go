@@ -42,10 +42,10 @@ func (h *DCAHandler) Create(c *fiber.Ctx) error {
 
 	var req createDCARequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
+		return fail(c, fiber.StatusBadRequest, "invalid body")
 	}
 	if err := validator.Validate(&req); err != nil {
-		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusUnprocessableEntity, err.Error())
 	}
 	// markets.symbol і біржові адаптери працюють з базовим тікером: "BTCUSDT" → "BTC"
 	req.Symbol = exchange.BaseSymbol(req.Symbol)
@@ -66,7 +66,7 @@ func (h *DCAHandler) Create(c *fiber.Ctx) error {
 		NextBuyAt:     time.Now().Add(time.Duration(req.IntervalHours) * time.Hour),
 	}
 	if err := h.dcaBots.Create(b); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "db error"})
+		return fail(c, fiber.StatusInternalServerError, "db error")
 	}
 	return c.Status(fiber.StatusCreated).JSON(b)
 }
@@ -76,7 +76,7 @@ func (h *DCAHandler) List(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	bots, err := h.dcaBots.ListByUser(userID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(bots)
 }
@@ -86,11 +86,11 @@ func (h *DCAHandler) Get(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 	bot, err := h.dcaBots.GetByID(int64(id), userID)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not found"})
+		return fail(c, fiber.StatusNotFound, "not found")
 	}
 	return c.JSON(bot)
 }
@@ -102,12 +102,12 @@ func (h *DCAHandler) Start(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 	buyNow := c.QueryBool("buy_now", false)
 
 	if err := h.dcaService.Start(int64(id), userID, buyNow); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusBadRequest, err.Error())
 	}
 	return c.JSON(fiber.Map{"status": "running", "id": id})
 }
@@ -117,10 +117,10 @@ func (h *DCAHandler) Stop(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 	if err := h.dcaService.Stop(int64(id), userID); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusBadRequest, err.Error())
 	}
 	return c.JSON(fiber.Map{"status": "stopped", "id": id})
 }
@@ -130,14 +130,14 @@ func (h *DCAHandler) Delete(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 	bot, err := h.dcaBots.GetByID(int64(id), userID)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not found"})
+		return fail(c, fiber.StatusNotFound, "not found")
 	}
 	if bot.Status == "running" {
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "stop the bot before deleting"})
+		return fail(c, fiber.StatusConflict, "stop the bot before deleting")
 	}
 	errMsg := "deleted"
 	_ = h.dcaBots.SetStatus(int64(id), "stopped", &errMsg)

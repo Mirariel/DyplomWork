@@ -42,6 +42,9 @@ type Config struct {
 	TradingURL    string
 	AnalyticsURL  string
 
+	// CORSOrigins — дозволені origin фронтенду (через кому), CORS_ORIGINS.
+	CORSOrigins string
+
 	// Sync intervals — market-data scheduler.
 	SyncLiveInterval time.Duration // lightweight sync for active WS users (positions+balances)
 	SyncDeepInterval time.Duration // full sync for all users (history+spot trades)
@@ -75,6 +78,8 @@ func Load() *Config {
 		MarketDataURL: getEnv("MARKET_DATA_URL", "http://localhost:8081"),
 		TradingURL:    getEnv("TRADING_URL", "http://localhost:8082"),
 		AnalyticsURL:  getEnv("ANALYTICS_URL", "http://localhost:8083"),
+
+		CORSOrigins: getEnv("CORS_ORIGINS", "http://localhost:3000,http://localhost:5173"),
 
 		SyncLiveInterval: getEnvDuration("SYNC_LIVE_INTERVAL", 20*time.Second),
 		SyncDeepInterval: getEnvDuration("SYNC_DEEP_INTERVAL", 15*time.Minute),

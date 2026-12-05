@@ -104,7 +104,8 @@ TELEGRAM_BOT_TOKEN=
 TELEGRAM_CHAT_ID=
 
 # Опціонально: NATS_URL, MARKET_DATA_URL / TRADING_URL / ANALYTICS_URL,
-# SYNC_LIVE_INTERVAL (20s), SYNC_DEEP_INTERVAL (15m), ANTHROPIC_API_KEY (AI-порадник)
+# SYNC_LIVE_INTERVAL (20s), SYNC_DEEP_INTERVAL (15m), ANTHROPIC_API_KEY (AI-порадник),
+# CORS_ORIGINS (http://localhost:3000,http://localhost:5173) — origin фронтенду для api-gateway
 ```
 
 Повний список змінних — `DescriptionsProject.md`, розділ «Змінні середовища».

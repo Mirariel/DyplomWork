@@ -219,6 +219,7 @@ cd frontend && npm run dev             # http://localhost:5173
 | `REDIS_URL` | — | без нього кеш цін у пам'яті |
 | `NATS_URL` | `nats://localhost:4222` | шина подій |
 | `MARKET_DATA_URL` / `TRADING_URL` / `ANALYTICS_URL` | `http://localhost:8081` / `8082` / `8083` | адреси сервісів для api-gateway |
+| `CORS_ORIGINS` | `http://localhost:3000,http://localhost:5173` | дозволені origin фронтенду (api-gateway, через кому) |
 | `SYNC_LIVE_INTERVAL` | `20s` | синк позицій і балансів для користувачів з відкритим WS |
 | `SYNC_DEEP_INTERVAL` | `15m` | повний синк усіх користувачів |
 | `ANTHROPIC_API_KEY` | — | AI-порадник (без ключа ендпоінт повертає помилку) |

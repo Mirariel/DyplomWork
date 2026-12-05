@@ -23,7 +23,7 @@ func (h *FuturesHandler) GetPositions(c *fiber.Ctx) error {
 
 	positions, err := h.repo.GetOpenPositions(userID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 
 	// Filter by exchange if requested + convert to response format

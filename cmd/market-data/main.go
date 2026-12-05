@@ -11,24 +11,13 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
-	"os"
-	"os/signal"
 	"sync"
-	"syscall"
 	"time"
 
-	"github.com/gofiber/adaptor/v2"
 	"github.com/gofiber/fiber/v2"
-	"github.com/gofiber/fiber/v2/middleware/recover"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
-	goredis "github.com/redis/go-redis/v9"
 
-	"github.com/okochadmytro/tradetracker/internal/cache"
-	"github.com/okochadmytro/tradetracker/internal/config"
-	"github.com/okochadmytro/tradetracker/internal/database"
+	"github.com/okochadmytro/tradetracker/internal/app"
 	"github.com/okochadmytro/tradetracker/internal/handlers"
-	"github.com/okochadmytro/tradetracker/internal/metrics"
 	"github.com/okochadmytro/tradetracker/internal/middleware"
 	"github.com/okochadmytro/tradetracker/internal/models"
 	natspkg "github.com/okochadmytro/tradetracker/internal/nats"
@@ -37,42 +26,14 @@ import (
 )
 
 func main() {
-	cfg := config.Load()
-	if cfg.AppPort == "8080" {
-		cfg.AppPort = "8081" // default for market-data
-	}
+	svc := app.New("market-data", "8081")
+	cfg, logger := svc.Cfg, svc.Logger
 
-	var logHandler slog.Handler
-	if cfg.AppDebug {
-		logHandler = slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug})
-	} else {
-		logHandler = slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
-	}
-	logger := slog.New(logHandler)
-
-	db, err := database.Connect(cfg)
-	if err != nil {
-		logger.Error("DB connection failed", "error", err)
-		os.Exit(1)
-	}
+	db := svc.ConnectDB()
 	defer db.Close()
-
-	enc, err := services.NewEncryptionService(cfg.EncryptionKey)
-	if err != nil {
-		logger.Error("Encryption init failed", "error", err)
-		os.Exit(1)
-	}
-
-	var redisClient *goredis.Client
-	var priceStore cache.PriceStorer
-	if cfg.RedisURL != "" {
-		redisClient = goredis.NewClient(&goredis.Options{Addr: cfg.RedisURL})
-		priceStore = cache.NewRedisPriceStore(redisClient)
-		logger.Info("price cache: Redis", "url", cfg.RedisURL)
-	} else {
-		priceStore = cache.NewMemoryPriceStore()
-		logger.Info("price cache: in-memory (prices won't reach api-gateway WS without Redis)")
-	}
+	enc := svc.Encryption()
+	redisClient := svc.Redis()
+	priceStore := svc.PriceStore(redisClient) // без Redis ціни не дійдуть до WS api-gateway
 
 	topSvc := services.NewTopSymbolsService(redisClient, logger)
 
@@ -85,8 +46,7 @@ func main() {
 	// NATS — publish price updates so trading can trigger smart-order checks
 	bus, err := natspkg.Connect(cfg.NatsURL, logger)
 	if err != nil {
-		logger.Error("NATS connection failed", "error", err)
-		os.Exit(1)
+		svc.Fatal("NATS connection failed", err)
 	}
 	defer bus.Close()
 
@@ -202,20 +162,9 @@ func main() {
 	sched.Start(ctx)
 
 	// ── Fiber app ─────────────────────────────────────────────────────────────
-	app := fiber.New(fiber.Config{
-		ErrorHandler: func(c *fiber.Ctx, err error) error {
-			code := fiber.StatusInternalServerError
-			if e, ok := err.(*fiber.Error); ok {
-				code = e.Code
-			}
-			return c.Status(code).JSON(fiber.Map{"error": err.Error()})
-		},
-	})
+	srv := svc.NewFiber()
 
-	app.Use(recover.New())
-	app.Use(metrics.Middleware())
-
-	api := app.Group("/api", middleware.InternalAuth())
+	api := srv.Group("/api", middleware.InternalAuth())
 	syncGroup := api.Group("/sync")
 	syncGroup.Post("/full", syncHandler.FullSync)
 	syncGroup.Post("/positions", syncHandler.SyncPositions)
@@ -231,26 +180,5 @@ func main() {
 		return c.JSON(symbols)
 	})
 
-	app.Get("/health", func(c *fiber.Ctx) error {
-		return c.JSON(fiber.Map{"status": "ok", "service": "market-data"})
-	})
-	app.Get("/metrics", adaptor.HTTPHandler(promhttp.Handler()))
-
-	// ── Graceful shutdown ─────────────────────────────────────────────────────
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
-
-	go func() {
-		logger.Info("market-data starting", "port", cfg.AppPort)
-		if err := app.Listen(":" + cfg.AppPort); err != nil {
-			logger.Error("server error", "error", err)
-		}
-	}()
-
-	<-quit
-	logger.Info("market-data shutting down")
-	cancel()
-	if err := app.ShutdownWithTimeout(5 * time.Second); err != nil {
-		logger.Error("shutdown error", "error", err)
-	}
+	svc.Run(srv, cancel)
 }
