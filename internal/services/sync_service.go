@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -75,7 +76,7 @@ func (s *SyncService) releaseOrderImport(credID int64) {
 // ~7 місяців positions-history). Межа — найстаріша збережена угода, тож
 // період, покритий GetClosedTrades, не дублюється. Повторні запуски
 // ідемпотентні (unique key історії).
-func (s *SyncService) importHistoryFromOrders(userID int64, c credWithKeys, ex exchange.Exchange, startMs int64) {
+func (s *SyncService) importHistoryFromOrders(ctx context.Context, userID int64, c credWithKeys, ex exchange.Exchange, startMs int64) {
 	imp, ok := ex.(exchange.ClosedOrdersImporter)
 	if !ok || !s.claimOrderImport(c.cred.ID) {
 		return
@@ -86,7 +87,7 @@ func (s *SyncService) importHistoryFromOrders(userID int64, c credWithKeys, ex e
 		s.releaseOrderImport(c.cred.ID)
 		return
 	}
-	trades, err := imp.GetClosedTradesFromOrders(c.creds, startMs, cutoffMs-1)
+	trades, err := imp.GetClosedTradesFromOrders(ctx, c.creds, startMs, cutoffMs-1)
 	if err != nil {
 		s.releaseOrderImport(c.cred.ID)
 		s.logSyncError(err, c.cred.Exchange, "orders_history_import", userID)
@@ -151,7 +152,7 @@ type credWithKeys struct {
 
 // SyncUser — повний синк: баланси + позиції + закриті угоди + спот-трейди.
 // Всі біржі синкуються паралельно, після чого перераховуємо avg_buy_price та чистимо застарілі записи.
-func (s *SyncService) SyncUser(userID int64) error {
+func (s *SyncService) SyncUser(ctx context.Context, userID int64) error {
 	creds, err := s.getCredentials(userID)
 	if err != nil || len(creds) == 0 {
 		return err
@@ -168,7 +169,7 @@ func (s *SyncService) SyncUser(userID int64) error {
 			start := time.Now()
 			s.logger.Info("sync: starting full sync", "user_id", userID, "exchange", c.cred.Exchange)
 
-			if err := s.syncExchangeFull(userID, c, syncStart); err != nil {
+			if err := s.syncExchangeFull(ctx, userID, c, syncStart); err != nil {
 				s.logger.Error("sync: exchange error", "user_id", userID, "exchange", c.cred.Exchange, "error", err)
 				errMsg := err.Error()
 				s.repo.updateSyncStatus(c.cred.ID, &errMsg)
@@ -188,7 +189,7 @@ func (s *SyncService) SyncUser(userID int64) error {
 
 // SyncAllUsers — повний синк для всіх користувачів з активними credentials.
 // Використовується фоновим scheduler'ом.
-func (s *SyncService) SyncAllUsers() {
+func (s *SyncService) SyncAllUsers(ctx context.Context) {
 	var userIDs []int64
 	if err := s.db.Select(&userIDs,
 		"SELECT DISTINCT user_id FROM api_credentials WHERE is_active = 1",
@@ -198,7 +199,7 @@ func (s *SyncService) SyncAllUsers() {
 	}
 	s.logger.Info("sync: background sync started", "users", len(userIDs))
 	for _, id := range userIDs {
-		if err := s.SyncUser(id); err != nil {
+		if err := s.SyncUser(ctx, id); err != nil {
 			s.logger.Error("sync: background user sync failed", "user_id", id, "error", err)
 		}
 	}
@@ -206,7 +207,7 @@ func (s *SyncService) SyncAllUsers() {
 }
 
 // SyncPositions — лише відкриті позиції (+ 3 дні history для переносу коментарів).
-func (s *SyncService) SyncPositions(userID int64) error {
+func (s *SyncService) SyncPositions(ctx context.Context, userID int64) error {
 	creds, err := s.getCredentials(userID)
 	if err != nil || len(creds) == 0 {
 		return err
@@ -231,13 +232,13 @@ func (s *SyncService) SyncPositions(userID int64) error {
 			}
 
 			// Спочатку history щоб коментар мав куди перейти
-			if trades, err := ex.GetClosedTrades(c.creds, start3d.UnixMilli(), now.UnixMilli()); err == nil {
+			if trades, err := ex.GetClosedTrades(ctx, c.creds, start3d.UnixMilli(), now.UnixMilli()); err == nil {
 				s.processHistory(c, trades)
 			} else {
 				s.logSyncError(err, c.cred.Exchange, "closed_trades", userID)
 			}
 
-			if positions, err := ex.GetOpenPositions(c.creds); err == nil {
+			if positions, err := ex.GetOpenPositions(ctx, c.creds); err == nil {
 				s.processPositions(c, positions)
 				// Stale cleanup тільки після успішного отримання позицій цієї біржі
 				s.repo.transferCommentsToHistory(c.cred.ID, syncStart)
@@ -253,7 +254,7 @@ func (s *SyncService) SyncPositions(userID int64) error {
 }
 
 // SyncBalances — лише спот-баланси.
-func (s *SyncService) SyncBalances(userID int64) error {
+func (s *SyncService) SyncBalances(ctx context.Context, userID int64) error {
 	creds, err := s.getCredentials(userID)
 	if err != nil || len(creds) == 0 {
 		return err
@@ -274,7 +275,7 @@ func (s *SyncService) SyncBalances(userID int64) error {
 			if ex == nil {
 				return
 			}
-			if balances, err := ex.GetBalances(c.creds); err == nil {
+			if balances, err := ex.GetBalances(ctx, c.creds); err == nil {
 				s.processBalances(c, balances)
 				s.repo.deleteStaleBalances(c.cred.ID, syncStart)
 			} else {
@@ -287,7 +288,7 @@ func (s *SyncService) SyncBalances(userID int64) error {
 }
 
 // SyncRecentHistory — легкий синк закритих угод за останні N днів.
-func (s *SyncService) SyncRecentHistory(userID int64, days int) error {
+func (s *SyncService) SyncRecentHistory(ctx context.Context, userID int64, days int) error {
 	creds, err := s.getCredentials(userID)
 	if err != nil || len(creds) == 0 {
 		return err
@@ -306,7 +307,7 @@ func (s *SyncService) SyncRecentHistory(userID int64, days int) error {
 			if ex == nil {
 				return
 			}
-			trades, err := ex.GetClosedTrades(c.creds, startMs, endMs)
+			trades, err := ex.GetClosedTrades(ctx, c.creds, startMs, endMs)
 			if err != nil {
 				s.logSyncError(err, c.cred.Exchange, "closed_trades", userID)
 				return
@@ -323,7 +324,7 @@ func (s *SyncService) SyncRecentHistory(userID int64, days int) error {
 // Схема v4: усі process*-функції працюють з ОДНИМ акаунтом (credential_id),
 // а не з парою (userID, exchange string). Біржа акаунту — c.cred.Exchange.
 
-func (s *SyncService) syncExchangeFull(userID int64, c credWithKeys, syncStart time.Time) error {
+func (s *SyncService) syncExchangeFull(ctx context.Context, userID int64, c credWithKeys, syncStart time.Time) error {
 	ex := s.getExchange(c.cred.Exchange)
 	if ex == nil {
 		return fmt.Errorf("unknown exchange: %s", c.cred.Exchange)
@@ -337,7 +338,7 @@ func (s *SyncService) syncExchangeFull(userID int64, c credWithKeys, syncStart t
 
 	// Всі 4 операції послідовно в межах одного акаунту (API rate limits)
 	balancesOk := false
-	if balances, err := ex.GetBalances(c.creds); err == nil {
+	if balances, err := ex.GetBalances(ctx, c.creds); err == nil {
 		s.processBalances(c, balances)
 		s.logger.Info("sync: balances ok", "user_id", userID, "credential_id", c.cred.ID, "exchange", c.cred.Exchange, "count", len(balances))
 		balancesOk = true
@@ -346,7 +347,7 @@ func (s *SyncService) syncExchangeFull(userID int64, c credWithKeys, syncStart t
 	}
 
 	positionsOk := false
-	if positions, err := ex.GetOpenPositions(c.creds); err == nil {
+	if positions, err := ex.GetOpenPositions(ctx, c.creds); err == nil {
 		s.processPositions(c, positions)
 		s.logger.Info("sync: positions ok", "user_id", userID, "credential_id", c.cred.ID, "exchange", c.cred.Exchange, "count", len(positions))
 		positionsOk = true
@@ -354,18 +355,18 @@ func (s *SyncService) syncExchangeFull(userID int64, c credWithKeys, syncStart t
 		s.logSyncError(err, c.cred.Exchange, "positions", userID)
 	}
 
-	if trades, err := ex.GetClosedTrades(c.creds, historyStartMs, now.UnixMilli()); err == nil {
+	if trades, err := ex.GetClosedTrades(ctx, c.creds, historyStartMs, now.UnixMilli()); err == nil {
 		s.processHistory(c, trades)
 		s.logger.Info("sync: history ok", "user_id", userID, "credential_id", c.cred.ID, "exchange", c.cred.Exchange, "count", len(trades))
 		// Старіша історія — з архіву ордерів (лише після успішного GetClosedTrades)
-		s.importHistoryFromOrders(userID, c, ex, historyStartMs)
+		s.importHistoryFromOrders(ctx, userID, c, ex, historyStartMs)
 	} else {
 		s.logSyncError(err, c.cred.Exchange, "closed_trades", userID)
 	}
 
 	// Spot trades (optional — only if exchange implements SpotTrader) → trades
 	if st, ok := ex.(exchange.SpotTrader); ok {
-		if spotTrades, err := st.GetRecentTrades(c.creds, startMs, now.UnixMilli()); err == nil {
+		if spotTrades, err := st.GetRecentTrades(ctx, c.creds, startMs, now.UnixMilli()); err == nil {
 			s.processSpotTrades(c, spotTrades)
 		} else {
 			s.logSyncError(err, c.cred.Exchange, "spot_trades", userID)

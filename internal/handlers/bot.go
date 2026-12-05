@@ -131,7 +131,7 @@ func (h *BotHandler) Start(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusBadGateway, "cannot get current price for "+bot.Symbol)
 	}
 
-	if err := h.botService.Start(int64(id), userID, currentPrice); err != nil {
+	if err := h.botService.Start(c.UserContext(), int64(id), userID, currentPrice); err != nil {
 		return fail(c, fiber.StatusBadRequest, err.Error())
 	}
 	return c.JSON(fiber.Map{"status": "running", "id": id, "current_price": currentPrice})
@@ -145,7 +145,7 @@ func (h *BotHandler) Stop(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 
-	if err := h.botService.Stop(int64(id), userID); err != nil {
+	if err := h.botService.Stop(c.UserContext(), int64(id), userID); err != nil {
 		return fail(c, fiber.StatusBadRequest, err.Error())
 	}
 	return c.JSON(fiber.Map{"status": "stopped", "id": id})

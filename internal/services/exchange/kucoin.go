@@ -9,6 +9,7 @@ package exchange
 // Документація: https://docs.kucoin.com/
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -41,7 +42,7 @@ func (ku *KuCoin) authHeaders(method, path, body string, creds Credentials) map[
 	}
 }
 
-func (ku *KuCoin) signedGet(path string, params map[string]string, creds Credentials, dest interface{}) error {
+func (ku *KuCoin) signedGet(ctx context.Context, path string, params map[string]string, creds Credentials, dest interface{}) error {
 	vals := url.Values{}
 	for k, v := range params {
 		vals.Set(k, v)
@@ -52,12 +53,12 @@ func (ku *KuCoin) signedGet(path string, params map[string]string, creds Credent
 		fullPath = path + "?" + query
 	}
 	headers := ku.authHeaders("GET", fullPath, "", creds)
-	return getJSON(kucoinBaseURL+fullPath, headers, dest)
+	return getJSON(ctx, kucoinBaseURL+fullPath, headers, dest)
 }
 
 // --- Balances ---
 
-func (ku *KuCoin) GetBalances(creds Credentials) ([]Balance, error) {
+func (ku *KuCoin) GetBalances(ctx context.Context, creds Credentials) ([]Balance, error) {
 	var resp struct {
 		Code string `json:"code"`
 		Data []struct {
@@ -68,7 +69,7 @@ func (ku *KuCoin) GetBalances(creds Credentials) ([]Balance, error) {
 			Holds     string `json:"holds"`
 		} `json:"data"`
 	}
-	if err := ku.signedGet("/api/v1/accounts", nil, creds, &resp); err != nil {
+	if err := ku.signedGet(ctx, "/api/v1/accounts", nil, creds, &resp); err != nil {
 		return nil, fmt.Errorf("kucoin balances: %w", err)
 	}
 	if resp.Code != "200000" {
@@ -97,13 +98,13 @@ func (ku *KuCoin) GetBalances(creds Credentials) ([]Balance, error) {
 // KuCoin Futures має окремий домен (api-futures.kucoin.com).
 // Повертаємо порожній список — futures будуть додані в Фазі 3.
 
-func (ku *KuCoin) GetOpenPositions(_ Credentials) ([]Position, error) {
+func (ku *KuCoin) GetOpenPositions(ctx context.Context, _ Credentials) ([]Position, error) {
 	return nil, nil
 }
 
 // --- Closed Trades (spot fills) ---
 
-func (ku *KuCoin) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]ClosedTrade, error) {
+func (ku *KuCoin) GetClosedTrades(ctx context.Context, creds Credentials, startMs, endMs int64) ([]ClosedTrade, error) {
 	params := map[string]string{
 		"tradeType":   "TRADE",
 		"startAt":     strconv.FormatInt(startMs, 10),
@@ -125,7 +126,7 @@ func (ku *KuCoin) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]Cl
 			} `json:"items"`
 		} `json:"data"`
 	}
-	if err := ku.signedGet("/api/v1/fills", params, creds, &resp); err != nil {
+	if err := ku.signedGet(ctx, "/api/v1/fills", params, creds, &resp); err != nil {
 		return nil, fmt.Errorf("kucoin fills: %w", err)
 	}
 	if resp.Code != "200000" {
@@ -154,7 +155,7 @@ func (ku *KuCoin) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]Cl
 
 // --- Prices ---
 
-func (ku *KuCoin) GetPrices(_ []string) (map[string]float64, error) {
+func (ku *KuCoin) GetPrices(ctx context.Context, _ []string) (map[string]float64, error) {
 	var resp struct {
 		Code string `json:"code"`
 		Data struct {
@@ -164,7 +165,7 @@ func (ku *KuCoin) GetPrices(_ []string) (map[string]float64, error) {
 			} `json:"ticker"`
 		} `json:"data"`
 	}
-	if err := getPublic(kucoinBaseURL+"/api/v1/market/allTickers", &resp); err != nil {
+	if err := getPublic(ctx, kucoinBaseURL+"/api/v1/market/allTickers", &resp); err != nil {
 		return nil, fmt.Errorf("kucoin prices: %w", err)
 	}
 	prices := make(map[string]float64)

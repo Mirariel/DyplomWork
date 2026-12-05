@@ -297,7 +297,7 @@ type ArbitrageOpportunity struct {
 
 // GetArbitrage сканує всі біржі і повертає можливості де різниця цін >= minSpreadPct%.
 // Ціни беруться з кешу (не робить нових HTTP запитів якщо кеш свіжий).
-func (s *AnalyticsService) GetArbitrage(minSpreadPct float64) []ArbitrageOpportunity {
+func (s *AnalyticsService) GetArbitrage(ctx context.Context, minSpreadPct float64) []ArbitrageOpportunity {
 	// Збираємо ціни з усіх бірж паралельно
 	type exPrice struct {
 		name   string
@@ -307,7 +307,7 @@ func (s *AnalyticsService) GetArbitrage(minSpreadPct float64) []ArbitrageOpportu
 
 	for name, ex := range s.exchanges {
 		go func(name string, ex exchange.Exchange) {
-			prices, err := ex.GetPrices(nil)
+			prices, err := ex.GetPrices(ctx, nil)
 			if err != nil {
 				ch <- exPrice{name: name, prices: map[string]float64{}}
 				return

@@ -8,6 +8,7 @@ package exchange
 // Документація: https://docs.kraken.com/rest/
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -45,7 +46,7 @@ func krakenSign(path, nonce, postData, apiSecret string) (string, error) {
 	return base64.StdEncoding.EncodeToString(mac.Sum(nil)), nil
 }
 
-func (k *Kraken) privatePost(path string, params url.Values, creds Credentials, dest interface{}) error {
+func (k *Kraken) privatePost(ctx context.Context, path string, params url.Values, creds Credentials, dest interface{}) error {
 	nonce := strconv.FormatInt(time.Now().UnixMicro(), 10)
 	params.Set("nonce", nonce)
 	postData := params.Encode()
@@ -58,17 +59,17 @@ func (k *Kraken) privatePost(path string, params url.Values, creds Credentials, 
 		"API-Key":  creds.APIKey,
 		"API-Sign": sign,
 	}
-	return postForm(krakenBaseURL+path, params, headers, dest)
+	return postForm(ctx, krakenBaseURL+path, params, headers, dest)
 }
 
 // --- Balances ---
 
-func (k *Kraken) GetBalances(creds Credentials) ([]Balance, error) {
+func (k *Kraken) GetBalances(ctx context.Context, creds Credentials) ([]Balance, error) {
 	var resp struct {
 		Error  []string          `json:"error"`
 		Result map[string]string `json:"result"`
 	}
-	if err := k.privatePost("/0/private/Balance", url.Values{}, creds, &resp); err != nil {
+	if err := k.privatePost(ctx, "/0/private/Balance", url.Values{}, creds, &resp); err != nil {
 		return nil, fmt.Errorf("kraken balances: %w", err)
 	}
 	if len(resp.Error) > 0 {
@@ -89,7 +90,7 @@ func (k *Kraken) GetBalances(creds Credentials) ([]Balance, error) {
 
 // --- Open Positions (margin) ---
 
-func (k *Kraken) GetOpenPositions(creds Credentials) ([]Position, error) {
+func (k *Kraken) GetOpenPositions(ctx context.Context, creds Credentials) ([]Position, error) {
 	var resp struct {
 		Error  []string `json:"error"`
 		Result map[string]struct {
@@ -102,7 +103,7 @@ func (k *Kraken) GetOpenPositions(creds Credentials) ([]Position, error) {
 			Margin string `json:"margin"`
 		} `json:"result"`
 	}
-	if err := k.privatePost("/0/private/OpenPositions", url.Values{}, creds, &resp); err != nil {
+	if err := k.privatePost(ctx, "/0/private/OpenPositions", url.Values{}, creds, &resp); err != nil {
 		return nil, nil // немає маржинального акаунту
 	}
 	if len(resp.Error) > 0 {
@@ -137,7 +138,7 @@ func (k *Kraken) GetOpenPositions(creds Credentials) ([]Position, error) {
 
 // --- Closed Trades ---
 
-func (k *Kraken) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]ClosedTrade, error) {
+func (k *Kraken) GetClosedTrades(ctx context.Context, creds Credentials, startMs, endMs int64) ([]ClosedTrade, error) {
 	params := url.Values{
 		"start": {strconv.FormatInt(startMs/1000, 10)},
 		"end":   {strconv.FormatInt(endMs/1000, 10)},
@@ -157,7 +158,7 @@ func (k *Kraken) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]Clo
 			} `json:"trades"`
 		} `json:"result"`
 	}
-	if err := k.privatePost("/0/private/TradesHistory", params, creds, &resp); err != nil {
+	if err := k.privatePost(ctx, "/0/private/TradesHistory", params, creds, &resp); err != nil {
 		return nil, fmt.Errorf("kraken history: %w", err)
 	}
 	if len(resp.Error) > 0 {
@@ -186,7 +187,7 @@ func (k *Kraken) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]Clo
 // Kraken потребує явного переліку пар — повертаємо порожній map.
 // Binance/OKX/Bybit/Gate покривають всі потрібні ціни.
 
-func (k *Kraken) GetPrices(_ []string) (map[string]float64, error) {
+func (k *Kraken) GetPrices(ctx context.Context, _ []string) (map[string]float64, error) {
 	return make(map[string]float64), nil
 }
 

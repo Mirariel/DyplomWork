@@ -11,6 +11,7 @@ package exchange
 //   payload = timestamp + apiKey + recvWindow + json_body
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -20,8 +21,8 @@ import (
 // Compile-time перевірка що Bybit реалізує Trader
 var _ Trader = (*Bybit)(nil)
 
-func (by *Bybit) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOrder, error) {
-	req, err := prepareOrder(req, bybitRules, false)
+func (by *Bybit) PlaceOrder(ctx context.Context, creds Credentials, req PlaceOrderRequest) (PlacedOrder, error) {
+	req, err := prepareOrder(ctx, req, bybitRules, false)
 	if err != nil {
 		return PlacedOrder{}, err
 	}
@@ -41,7 +42,7 @@ func (by *Bybit) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOrd
 			OrderId string `json:"orderId"`
 		} `json:"result"`
 	}
-	if err := postJSON(bybitBaseURL+"/v5/order/create", bodyStr, headers, &resp); err != nil {
+	if err := postJSON(ctx, bybitBaseURL+"/v5/order/create", bodyStr, headers, &resp); err != nil {
 		return PlacedOrder{}, fmt.Errorf("bybit place order: %w", err)
 	}
 	if resp.RetCode != 0 {
@@ -60,7 +61,7 @@ func (by *Bybit) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOrd
 	}, nil
 }
 
-func (by *Bybit) CancelOrder(creds Credentials, req CancelOrderRequest) error {
+func (by *Bybit) CancelOrder(ctx context.Context, creds Credentials, req CancelOrderRequest) error {
 	body := map[string]string{
 		"category": bybitCategory(req.Category),
 		"symbol":   bybitSymbol(req.Symbol),
@@ -77,7 +78,7 @@ func (by *Bybit) CancelOrder(creds Credentials, req CancelOrderRequest) error {
 		RetCode int    `json:"retCode"`
 		RetMsg  string `json:"retMsg"`
 	}
-	if err := postJSON(bybitBaseURL+"/v5/order/cancel", bodyStr, headers, &resp); err != nil {
+	if err := postJSON(ctx, bybitBaseURL+"/v5/order/cancel", bodyStr, headers, &resp); err != nil {
 		return fmt.Errorf("bybit cancel order: %w", err)
 	}
 	if resp.RetCode != 0 {
@@ -86,7 +87,7 @@ func (by *Bybit) CancelOrder(creds Credentials, req CancelOrderRequest) error {
 	return nil
 }
 
-func (by *Bybit) GetOrderStatus(creds Credentials, req CancelOrderRequest) (PlacedOrder, error) {
+func (by *Bybit) GetOrderStatus(ctx context.Context, creds Credentials, req CancelOrderRequest) (PlacedOrder, error) {
 	params := map[string]string{
 		"category": bybitCategory(req.Category),
 		"orderId":  req.OrderID,
@@ -108,7 +109,7 @@ func (by *Bybit) GetOrderStatus(creds Credentials, req CancelOrderRequest) (Plac
 			} `json:"list"`
 		} `json:"result"`
 	}
-	if err := by.signedGet("/v5/order/realtime", params, creds, &resp); err != nil {
+	if err := by.signedGet(ctx, "/v5/order/realtime", params, creds, &resp); err != nil {
 		return PlacedOrder{}, fmt.Errorf("bybit order status: %w", err)
 	}
 	if resp.RetCode != 0 || len(resp.Result.List) == 0 {

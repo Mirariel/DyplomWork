@@ -56,10 +56,14 @@ func main() {
 	syncService := services.NewSyncService(db, enc, logger)
 	orderStatusService := services.NewOrderStatusService(orderRepo, portfolioRepo, enc, logger)
 
+	// Контекст сервісу: скасовується при зупинці (svc.Run) і перериває фонові
+	// задачі та їхні запити до бірж.
+	ctx, cancel := context.WithCancel(context.Background())
+
 	// Handlers
 	portfolioHandler := handlers.NewPortfolioHandler(portfolioRepo, enc)
 	portfolioHandler.SetCredentialHook(func(userID int64) {
-		if err := syncService.SyncPositions(userID); err != nil {
+		if err := syncService.SyncPositions(ctx, userID); err != nil {
 			logger.Error("auto-discovery: positions sync failed", "user_id", userID, "error", err)
 		}
 	})
@@ -145,7 +149,6 @@ func main() {
 		},
 	)
 
-	ctx, cancel := context.WithCancel(context.Background())
 	sched.Start(ctx)
 
 	// Subscribe to NATS price updates for instant smart-order evaluation

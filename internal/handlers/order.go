@@ -53,6 +53,7 @@ type placeOrderRequest struct {
 
 // POST /api/orders — розмістити ордер на біржі
 func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
+	ctx := c.UserContext()
 	userID := middleware.GetUserID(c)
 
 	var req placeOrderRequest
@@ -79,7 +80,7 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 	// Визначаємо кількість
 	quantity := req.Quantity
 	if req.AmountPct > 0 {
-		balances, err := ex.GetBalances(creds)
+		balances, err := ex.GetBalances(ctx, creds)
 		if err != nil {
 			return fail(c, fiber.StatusBadGateway, "failed to fetch balance: "+err.Error())
 		}
@@ -88,7 +89,7 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 		for _, b := range balances {
 			symbols = append(symbols, b.Symbol)
 		}
-		prices, _ := ex.GetPrices(symbols)
+		prices, _ := ex.GetPrices(ctx, symbols)
 		totalUSD := 0.0
 		for _, b := range balances {
 			if p, ok := prices[b.Symbol]; ok {
@@ -105,7 +106,7 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 			if p, ok := prices[req.Symbol]; ok && p > 0 {
 				targetPrice = p
 			} else {
-				symPrices, _ := ex.GetPrices([]string{req.Symbol})
+				symPrices, _ := ex.GetPrices(ctx, []string{req.Symbol})
 				if p, ok := symPrices[req.Symbol]; ok && p > 0 {
 					targetPrice = p
 				}
@@ -145,7 +146,7 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusInternalServerError, "db error")
 	}
 
-	placed, err := trader.PlaceOrder(creds, exchange.PlaceOrderRequest{
+	placed, err := trader.PlaceOrder(ctx, creds, exchange.PlaceOrderRequest{
 		Symbol:        req.Symbol,
 		Side:          exchange.OrderSide(req.Side),
 		Type:          exchange.OrderType(req.Type),
@@ -183,6 +184,7 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 
 // DELETE /api/orders/:id — скасувати ордер
 func (h *OrderHandler) CancelOrder(c *fiber.Ctx) error {
+	ctx := c.UserContext()
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
@@ -207,14 +209,14 @@ func (h *OrderHandler) CancelOrder(c *fiber.Ctx) error {
 	}
 	creds, trader := at.Creds, at.Trader
 
-	if err := trader.CancelOrder(creds, exchange.CancelOrderRequest{
+	if err := trader.CancelOrder(ctx, creds, exchange.CancelOrderRequest{
 		OrderID:  dbOrder.ExchangeOrderID,
 		Symbol:   dbOrder.Symbol,
 		Category: exchange.OrderCategory(dbOrder.Category),
 	}); err != nil {
 		// Біржа не скасувала — можливо, ордер уже виконаний чи скасований там.
 		// Тоді оновлюємо статус і кажемо про це, а не віддаємо сиру помилку.
-		live, lerr := trader.GetOrderStatus(creds, exchange.CancelOrderRequest{
+		live, lerr := trader.GetOrderStatus(ctx, creds, exchange.CancelOrderRequest{
 			OrderID:  dbOrder.ExchangeOrderID,
 			Symbol:   dbOrder.Symbol,
 			Category: exchange.OrderCategory(dbOrder.Category),
@@ -240,6 +242,7 @@ func (h *OrderHandler) CancelOrder(c *fiber.Ctx) error {
 
 // GET /api/orders/:id — статус конкретного ордеру
 func (h *OrderHandler) GetOrder(c *fiber.Ctx) error {
+	ctx := c.UserContext()
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
@@ -260,7 +263,7 @@ func (h *OrderHandler) GetOrder(c *fiber.Ctx) error {
 		return c.JSON(dbOrder)
 	}
 
-	live, err := at.Trader.GetOrderStatus(at.Creds, exchange.CancelOrderRequest{
+	live, err := at.Trader.GetOrderStatus(ctx, at.Creds, exchange.CancelOrderRequest{
 		OrderID:  dbOrder.ExchangeOrderID,
 		Symbol:   dbOrder.Symbol,
 		Category: exchange.OrderCategory(dbOrder.Category),

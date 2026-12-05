@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/okochadmytro/tradetracker/internal/models"
@@ -20,12 +21,12 @@ type botOrder struct {
 // потім статус і fill-дані. Помилка біржі зберігається в orders (rejected).
 //
 // orders == nil — ордер розміщується без запису (зворотна сумісність).
-func placeTrackedOrder(
+func placeTrackedOrder(ctx context.Context,
 	orders *models.OrderRepository, trader exchange.Trader, creds exchange.Credentials,
 	b botOrder, req exchange.PlaceOrderRequest,
 ) (exchange.PlacedOrder, error) {
 	if orders == nil {
-		return trader.PlaceOrder(creds, req)
+		return trader.PlaceOrder(ctx, creds, req)
 	}
 
 	clientOrderID := NewClientOrderID()
@@ -46,7 +47,7 @@ func placeTrackedOrder(
 		return exchange.PlacedOrder{}, fmt.Errorf("db create order: %w", err)
 	}
 
-	placed, err := trader.PlaceOrder(creds, req)
+	placed, err := trader.PlaceOrder(ctx, creds, req)
 	if err != nil {
 		_ = orders.MarkFailed(dbOrder.ID, err.Error())
 		return placed, err

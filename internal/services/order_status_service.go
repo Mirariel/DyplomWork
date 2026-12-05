@@ -61,7 +61,7 @@ func (s *OrderStatusService) RefreshOpen(ctx context.Context) {
 			}
 			continue
 		}
-		live, err := at.Trader.GetOrderStatus(at.Creds, exchange.CancelOrderRequest{
+		live, err := at.Trader.GetOrderStatus(ctx, at.Creds, exchange.CancelOrderRequest{
 			OrderID:  o.ExchangeOrderID,
 			Symbol:   o.Symbol,
 			Category: exchange.OrderCategory(o.Category),

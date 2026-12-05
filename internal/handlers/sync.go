@@ -22,7 +22,7 @@ func NewSyncHandler(sync *services.SyncService, prices *services.PriceService, p
 func (h *SyncHandler) FullSync(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 
-	if err := h.sync.SyncUser(userID); err != nil {
+	if err := h.sync.SyncUser(c.UserContext(), userID); err != nil {
 		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 
@@ -38,7 +38,7 @@ func (h *SyncHandler) FullSync(c *fiber.Ctx) error {
 func (h *SyncHandler) SyncPositions(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 
-	if err := h.sync.SyncPositions(userID); err != nil {
+	if err := h.sync.SyncPositions(c.UserContext(), userID); err != nil {
 		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 
@@ -54,7 +54,7 @@ func (h *SyncHandler) SyncHistory(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	days := c.QueryInt("days", 7)
 
-	if err := h.sync.SyncRecentHistory(userID, days); err != nil {
+	if err := h.sync.SyncRecentHistory(c.UserContext(), userID, days); err != nil {
 		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 

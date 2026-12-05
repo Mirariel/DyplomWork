@@ -11,6 +11,7 @@ package exchange
 // Правила беруться з публічних ендпоінтів і кешуються в пам'яті.
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strconv"
@@ -175,16 +176,16 @@ func (r PlaceOrderRequest) priceString() string {
 
 // ---- завантаження правил з бірж ----
 
-func binanceRules(symbol string, cat OrderCategory) (InstrumentRules, error) {
+func binanceRules(ctx context.Context, symbol string, cat OrderCategory) (InstrumentRules, error) {
 	sym := binanceSymbol(symbol, cat)
 	if cat == OrderCategoryFutures {
 		// fapi не фільтрує за символом — беремо весь список одним запитом
 		return cachedRules("binance|futures|"+sym, func() (map[string]InstrumentRules, error) {
-			return fetchBinanceRules(binanceFuturesURL+"/fapi/v1/exchangeInfo", "binance|futures|")
+			return fetchBinanceRules(ctx, binanceFuturesURL+"/fapi/v1/exchangeInfo", "binance|futures|")
 		})
 	}
 	return cachedRules("binance|spot|"+sym, func() (map[string]InstrumentRules, error) {
-		return fetchBinanceRules(binanceSpotURL+"/api/v3/exchangeInfo?symbol="+sym, "binance|spot|")
+		return fetchBinanceRules(ctx, binanceSpotURL+"/api/v3/exchangeInfo?symbol="+sym, "binance|spot|")
 	})
 }
 
@@ -195,14 +196,14 @@ type binanceFilter struct {
 	MinQty     string `json:"minQty"`
 }
 
-func fetchBinanceRules(url, prefix string) (map[string]InstrumentRules, error) {
+func fetchBinanceRules(ctx context.Context, url, prefix string) (map[string]InstrumentRules, error) {
 	var resp struct {
 		Symbols []struct {
 			Symbol  string          `json:"symbol"`
 			Filters []binanceFilter `json:"filters"`
 		} `json:"symbols"`
 	}
-	if err := getPublic(url, &resp); err != nil {
+	if err := getPublic(ctx, url, &resp); err != nil {
 		return nil, fmt.Errorf("binance exchangeInfo: %w", err)
 	}
 	out := make(map[string]InstrumentRules, len(resp.Symbols))
@@ -226,7 +227,7 @@ func binanceRulesFromFilters(filters []binanceFilter) InstrumentRules {
 	return r
 }
 
-func okxRules(symbol string, cat OrderCategory) (InstrumentRules, error) {
+func okxRules(ctx context.Context, symbol string, cat OrderCategory) (InstrumentRules, error) {
 	instID := okxSymbol(symbol, cat)
 	instType := "SPOT"
 	if cat == OrderCategoryFutures {
@@ -245,7 +246,7 @@ func okxRules(symbol string, cat OrderCategory) (InstrumentRules, error) {
 			} `json:"data"`
 		}
 		url := okxBaseURL + "/api/v5/public/instruments?instType=" + instType + "&instId=" + instID
-		if err := getPublic(url, &resp); err != nil {
+		if err := getPublic(ctx, url, &resp); err != nil {
 			return nil, fmt.Errorf("okx instruments: %w", err)
 		}
 		if resp.Code != "0" || len(resp.Data) == 0 {
@@ -263,7 +264,7 @@ func okxRules(symbol string, cat OrderCategory) (InstrumentRules, error) {
 	})
 }
 
-func bybitRules(symbol string, cat OrderCategory) (InstrumentRules, error) {
+func bybitRules(ctx context.Context, symbol string, cat OrderCategory) (InstrumentRules, error) {
 	sym := bybitSymbol(symbol)
 	category := bybitCategory(cat)
 	key := "bybit|" + category + "|" + sym
@@ -285,7 +286,7 @@ func bybitRules(symbol string, cat OrderCategory) (InstrumentRules, error) {
 			} `json:"result"`
 		}
 		url := bybitBaseURL + "/v5/market/instruments-info?category=" + category + "&symbol=" + sym
-		if err := getPublic(url, &resp); err != nil {
+		if err := getPublic(ctx, url, &resp); err != nil {
 			return nil, fmt.Errorf("bybit instruments-info: %w", err)
 		}
 		if resp.RetCode != 0 || len(resp.Result.List) == 0 {
@@ -307,8 +308,8 @@ func bybitRules(symbol string, cat OrderCategory) (InstrumentRules, error) {
 // prepareOrder підтягує правила й підганяє ордер. Правила недоступні (мережа) —
 // ордер іде як є (біржа сама відповість помилкою), крім OKX swap: там без
 // розміру контракту кількість була б у неправильних одиницях.
-func prepareOrder(req PlaceOrderRequest, rules func(string, OrderCategory) (InstrumentRules, error), needRules bool) (PlaceOrderRequest, error) {
-	r, err := rules(req.Symbol, req.Category)
+func prepareOrder(ctx context.Context, req PlaceOrderRequest, rules func(context.Context, string, OrderCategory) (InstrumentRules, error), needRules bool) (PlaceOrderRequest, error) {
+	r, err := rules(ctx, req.Symbol, req.Category)
 	if err != nil {
 		if needRules {
 			return req, fmt.Errorf("instrument rules: %w", err)

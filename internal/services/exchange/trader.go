@@ -1,11 +1,13 @@
 package exchange
 
+import "context"
+
 // Trader — необов'язковий інтерфейс для бірж що підтримують торгівлю.
 //
 // Не всі біржі реалізують Trader. Перевіряти через type assertion:
 //
 //	if t, ok := ex.(exchange.Trader); ok {
-//	    order, err := t.PlaceOrder(creds, req)
+//	    order, err := t.PlaceOrder(ctx, creds, req)
 //	}
 //
 // Зараз реалізовано: Binance, OKX, Bybit.
@@ -100,13 +102,13 @@ type PlacedOrder struct {
 // Реалізується поверх Exchange адаптерів для бірж що підтримують API-торгівлю.
 type Trader interface {
 	// PlaceOrder розміщує новий ордер. Повертає PlacedOrder з OrderID.
-	PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOrder, error)
+	PlaceOrder(ctx context.Context, creds Credentials, req PlaceOrderRequest) (PlacedOrder, error)
 
 	// CancelOrder скасовує ордер за Exchange Order ID.
-	CancelOrder(creds Credentials, req CancelOrderRequest) error
+	CancelOrder(ctx context.Context, creds Credentials, req CancelOrderRequest) error
 
 	// GetOrderStatus повертає поточний стан ордеру.
-	GetOrderStatus(creds Credentials, req CancelOrderRequest) (PlacedOrder, error)
+	GetOrderStatus(ctx context.Context, creds Credentials, req CancelOrderRequest) (PlacedOrder, error)
 }
 
 // IsQuoteBuy — чи купувати за сумою в quote (USDT): spot market buy з QuoteAmount > 0.

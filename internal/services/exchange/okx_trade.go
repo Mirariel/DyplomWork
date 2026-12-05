@@ -11,6 +11,7 @@ package exchange
 //   prehash = timestamp + "POST" + path + json_body
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 )
@@ -18,8 +19,8 @@ import (
 // Compile-time перевірка що OKX реалізує Trader
 var _ Trader = (*OKX)(nil)
 
-func (o *OKX) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOrder, error) {
-	req, err := prepareOrder(req, okxRules, req.Category == OrderCategoryFutures)
+func (o *OKX) PlaceOrder(ctx context.Context, creds Credentials, req PlaceOrderRequest) (PlacedOrder, error) {
+	req, err := prepareOrder(ctx, req, okxRules, req.Category == OrderCategoryFutures)
 	if err != nil {
 		return PlacedOrder{}, err
 	}
@@ -48,7 +49,7 @@ func (o *OKX) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOrder,
 			SMsg    string `json:"sMsg"`
 		} `json:"data"`
 	}
-	if err := postJSON(okxBaseURL+path, bodyStr, headers, &resp); err != nil {
+	if err := postJSON(ctx, okxBaseURL+path, bodyStr, headers, &resp); err != nil {
 		return PlacedOrder{}, fmt.Errorf("okx place order: %w", err)
 	}
 	if resp.Code != "0" {
@@ -73,7 +74,7 @@ func (o *OKX) PlaceOrder(creds Credentials, req PlaceOrderRequest) (PlacedOrder,
 	}, nil
 }
 
-func (o *OKX) CancelOrder(creds Credentials, req CancelOrderRequest) error {
+func (o *OKX) CancelOrder(ctx context.Context, creds Credentials, req CancelOrderRequest) error {
 	path := "/api/v5/trade/cancel-order"
 
 	body := map[string]string{
@@ -95,7 +96,7 @@ func (o *OKX) CancelOrder(creds Credentials, req CancelOrderRequest) error {
 		Code string `json:"code"`
 		Msg  string `json:"msg"`
 	}
-	if err := postJSON(okxBaseURL+path, bodyStr, headers, &resp); err != nil {
+	if err := postJSON(ctx, okxBaseURL+path, bodyStr, headers, &resp); err != nil {
 		return fmt.Errorf("okx cancel order: %w", err)
 	}
 	if resp.Code != "0" {
@@ -104,7 +105,7 @@ func (o *OKX) CancelOrder(creds Credentials, req CancelOrderRequest) error {
 	return nil
 }
 
-func (o *OKX) GetOrderStatus(creds Credentials, req CancelOrderRequest) (PlacedOrder, error) {
+func (o *OKX) GetOrderStatus(ctx context.Context, creds Credentials, req CancelOrderRequest) (PlacedOrder, error) {
 	path := "/api/v5/trade/order"
 	query := fmt.Sprintf("?instId=%s&ordId=%s", okxSymbol(req.Symbol, req.Category), req.OrderID)
 
@@ -131,7 +132,7 @@ func (o *OKX) GetOrderStatus(creds Credentials, req CancelOrderRequest) (PlacedO
 			State     string `json:"state"`
 		} `json:"data"`
 	}
-	if err := getJSON(okxBaseURL+path+query, headers, &resp); err != nil {
+	if err := getJSON(ctx, okxBaseURL+path+query, headers, &resp); err != nil {
 		return PlacedOrder{}, fmt.Errorf("okx order status: %w", err)
 	}
 	if resp.Code != "0" || len(resp.Data) == 0 {
@@ -142,7 +143,7 @@ func (o *OKX) GetOrderStatus(creds Credentials, req CancelOrderRequest) (PlacedO
 	// swap: sz / accFillSz — у контрактах; назовні віддаємо монети
 	mult := 1.0
 	if req.Category == OrderCategoryFutures {
-		r, err := okxRules(req.Symbol, req.Category)
+		r, err := okxRules(ctx, req.Symbol, req.Category)
 		if err != nil {
 			return PlacedOrder{}, fmt.Errorf("okx order status: %w", err)
 		}

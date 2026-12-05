@@ -62,7 +62,7 @@ func (s *BotService) botTrader(bot *models.Bot) (exchange.Credentials, exchange.
 }
 
 // Start запускає бота: розраховує сітку, виставляє ордери, ставить статус running.
-func (s *BotService) Start(botID, userID int64, currentPrice float64) error {
+func (s *BotService) Start(ctx context.Context, botID, userID int64, currentPrice float64) error {
 	bot, err := s.bots.GetByID(botID, userID)
 	if err != nil {
 		return fmt.Errorf("bot not found: %w", err)
@@ -84,7 +84,7 @@ func (s *BotService) Start(botID, userID int64, currentPrice float64) error {
 
 	// Перезапуск після помилки: ордери попередньої сітки ще можуть висіти на біржі
 	if bot.Status == "error" {
-		s.cancelOpenOrders(bot, creds, trader)
+		s.cancelOpenOrders(ctx, bot, creds, trader)
 	}
 	if err := s.bots.CancelAllGrids(botID); err != nil {
 		return fmt.Errorf("reset grid: %w", err)
@@ -98,7 +98,7 @@ func (s *BotService) Start(botID, userID int64, currentPrice float64) error {
 
 	placed := 0
 	for i := range grids {
-		if s.placeGrid(bot, &grids[i], creds, trader) {
+		if s.placeGrid(ctx, bot, &grids[i], creds, trader) {
 			placed++
 		}
 	}
@@ -108,7 +108,7 @@ func (s *BotService) Start(botID, userID int64, currentPrice float64) error {
 }
 
 // Stop скасовує всі відкриті ордери і зупиняє бота (також бота в статусі error).
-func (s *BotService) Stop(botID, userID int64) error {
+func (s *BotService) Stop(ctx context.Context, botID, userID int64) error {
 	bot, err := s.bots.GetByID(botID, userID)
 	if err != nil {
 		return fmt.Errorf("bot not found: %w", err)
@@ -121,7 +121,7 @@ func (s *BotService) Stop(botID, userID int64) error {
 		// Навіть без ключів — зупиняємо бота в БД
 		s.logger.Warn("bot: stop without cancelling orders", "bot_id", botID, "error", err)
 	} else {
-		s.cancelOpenOrders(bot, creds, trader)
+		s.cancelOpenOrders(ctx, bot, creds, trader)
 	}
 
 	if err := s.bots.CancelAllGrids(botID); err != nil {
@@ -132,7 +132,7 @@ func (s *BotService) Stop(botID, userID int64) error {
 }
 
 // cancelOpenOrders скасовує на біржі ордери open-рівнів бота.
-func (s *BotService) cancelOpenOrders(bot *models.Bot, creds exchange.Credentials, trader exchange.Trader) {
+func (s *BotService) cancelOpenOrders(ctx context.Context, bot *models.Bot, creds exchange.Credentials, trader exchange.Trader) {
 	openGrids, err := s.bots.ListOpenGrids(bot.ID)
 	if err != nil {
 		s.logger.Error("bot: list open grids failed", "bot_id", bot.ID, "error", err)
@@ -142,7 +142,7 @@ func (s *BotService) cancelOpenOrders(bot *models.Bot, creds exchange.Credential
 		if g.ExchangeOrderID == nil {
 			continue
 		}
-		err := trader.CancelOrder(creds, exchange.CancelOrderRequest{
+		err := trader.CancelOrder(ctx, creds, exchange.CancelOrderRequest{
 			OrderID:  *g.ExchangeOrderID,
 			Symbol:   bot.Symbol,
 			Category: exchange.OrderCategory(bot.Category),
@@ -171,11 +171,11 @@ func (s *BotService) CheckBots(ctx context.Context) {
 			return
 		default:
 		}
-		s.checkBot(bot)
+		s.checkBot(ctx, bot)
 	}
 }
 
-func (s *BotService) checkBot(bot models.Bot) {
+func (s *BotService) checkBot(ctx context.Context, bot models.Bot) {
 	creds, trader, err := s.botTrader(&bot)
 	if err != nil {
 		if IsAccountSetupError(err) {
@@ -202,7 +202,7 @@ func (s *BotService) checkBot(bot models.Bot) {
 		if g.ExchangeOrderID == nil {
 			continue
 		}
-		live, err := trader.GetOrderStatus(creds, exchange.CancelOrderRequest{
+		live, err := trader.GetOrderStatus(ctx, creds, exchange.CancelOrderRequest{
 			OrderID:  *g.ExchangeOrderID,
 			Symbol:   bot.Symbol,
 			Category: exchange.OrderCategory(bot.Category),
@@ -215,7 +215,7 @@ func (s *BotService) checkBot(bot models.Bot) {
 
 		switch live.Status {
 		case exchange.OrderStatusFilled:
-			s.handleFill(&bot, g, live, levels, creds, trader)
+			s.handleFill(ctx, &bot, g, live, levels, creds, trader)
 		case exchange.OrderStatusCancelled, exchange.OrderStatusRejected:
 			// Ордер скасовано поза ботом (вручну на біржі) — рівень звільняється
 			s.logger.Warn("bot: grid order cancelled on exchange",
@@ -227,11 +227,11 @@ func (s *BotService) checkBot(bot models.Bot) {
 		}
 	}
 
-	s.retryPending(&bot, creds, trader)
+	s.retryPending(ctx, &bot, creds, trader)
 }
 
 // handleFill: рівень виконано → облік прибутку і зустрічний ордер.
-func (s *BotService) handleFill(
+func (s *BotService) handleFill(ctx context.Context,
 	bot *models.Bot, g models.BotGrid, live exchange.PlacedOrder,
 	levels []float64, creds exchange.Credentials, trader exchange.Trader,
 ) {
@@ -280,11 +280,11 @@ func (s *BotService) handleFill(
 		s.logger.Error("bot: create counter grid failed", "bot_id", bot.ID, "error", err)
 		return
 	}
-	s.placeGrid(bot, &grids[0], creds, trader)
+	s.placeGrid(ctx, bot, &grids[0], creds, trader)
 }
 
 // retryPending повторює виставлення рівнів, яким не вдалося виставити ордер.
-func (s *BotService) retryPending(bot *models.Bot, creds exchange.Credentials, trader exchange.Trader) {
+func (s *BotService) retryPending(ctx context.Context, bot *models.Bot, creds exchange.Credentials, trader exchange.Trader) {
 	pending, err := s.bots.ListRetryGrids(bot.ID, gridRetryAfterSec)
 	if err != nil {
 		s.logger.Error("bot: list pending grids failed", "bot_id", bot.ID, "error", err)
@@ -304,14 +304,14 @@ func (s *BotService) retryPending(bot *models.Bot, creds exchange.Credentials, t
 			}
 			continue
 		}
-		s.placeGrid(bot, g, creds, trader)
+		s.placeGrid(ctx, bot, g, creds, trader)
 	}
 }
 
 // placeGrid виставляє лімітний ордер рівня. Успіх → open; помилка → рівень
 // лишається pending з лічильником спроб.
-func (s *BotService) placeGrid(bot *models.Bot, g *models.BotGrid, creds exchange.Credentials, trader exchange.Trader) bool {
-	result, err := placeTrackedOrder(s.orders, trader, creds, botOrderOf(bot), exchange.PlaceOrderRequest{
+func (s *BotService) placeGrid(ctx context.Context, bot *models.Bot, g *models.BotGrid, creds exchange.Credentials, trader exchange.Trader) bool {
+	result, err := placeTrackedOrder(ctx, s.orders, trader, creds, botOrderOf(bot), exchange.PlaceOrderRequest{
 		Symbol:   bot.Symbol,
 		Side:     exchange.OrderSide(g.Side),
 		Type:     exchange.OrderTypeLimit,

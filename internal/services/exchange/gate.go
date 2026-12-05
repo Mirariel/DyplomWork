@@ -8,6 +8,7 @@ package exchange
 // Документація: https://www.gate.io/docs/developers/apiv4
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"net/url"
@@ -36,7 +37,7 @@ func (g *Gate) authHeaders(path, query string, creds Credentials) map[string]str
 	}
 }
 
-func (g *Gate) signedGet(path string, params map[string]string, creds Credentials, dest interface{}) error {
+func (g *Gate) signedGet(ctx context.Context, path string, params map[string]string, creds Credentials, dest interface{}) error {
 	vals := url.Values{}
 	for k, v := range params {
 		vals.Set(k, v)
@@ -47,18 +48,18 @@ func (g *Gate) signedGet(path string, params map[string]string, creds Credential
 	if query != "" {
 		fullURL += "?" + query
 	}
-	return getJSON(fullURL, headers, dest)
+	return getJSON(ctx, fullURL, headers, dest)
 }
 
 // --- Balances ---
 
-func (g *Gate) GetBalances(creds Credentials) ([]Balance, error) {
+func (g *Gate) GetBalances(ctx context.Context, creds Credentials) ([]Balance, error) {
 	var resp []struct {
 		Currency  string `json:"currency"`
 		Available string `json:"available"`
 		Locked    string `json:"locked"`
 	}
-	if err := g.signedGet("/api/v4/spot/accounts", nil, creds, &resp); err != nil {
+	if err := g.signedGet(ctx, "/api/v4/spot/accounts", nil, creds, &resp); err != nil {
 		return nil, fmt.Errorf("gate balances: %w", err)
 	}
 	var result []Balance
@@ -73,7 +74,7 @@ func (g *Gate) GetBalances(creds Credentials) ([]Balance, error) {
 
 // --- Open Positions ---
 
-func (g *Gate) GetOpenPositions(creds Credentials) ([]Position, error) {
+func (g *Gate) GetOpenPositions(ctx context.Context, creds Credentials) ([]Position, error) {
 	var resp []struct {
 		Contract      string `json:"contract"`
 		Size          int64  `json:"size"`
@@ -82,7 +83,7 @@ func (g *Gate) GetOpenPositions(creds Credentials) ([]Position, error) {
 		UnrealisedPnl string `json:"unrealised_pnl"`
 		Leverage      string `json:"leverage"`
 	}
-	if err := g.signedGet("/api/v4/futures/usdt/positions", nil, creds, &resp); err != nil {
+	if err := g.signedGet(ctx, "/api/v4/futures/usdt/positions", nil, creds, &resp); err != nil {
 		return nil, nil // немає ф'ючерсного акаунту — не помилка
 	}
 	var result []Position
@@ -109,7 +110,7 @@ func (g *Gate) GetOpenPositions(creds Credentials) ([]Position, error) {
 
 // --- Closed Trades ---
 
-func (g *Gate) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]ClosedTrade, error) {
+func (g *Gate) GetClosedTrades(ctx context.Context, creds Credentials, startMs, endMs int64) ([]ClosedTrade, error) {
 	var resp []struct {
 		Contract   string `json:"contract"`
 		Side       string `json:"side"`
@@ -124,7 +125,7 @@ func (g *Gate) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]Close
 		"to":    strconv.FormatInt(endMs/1000, 10),
 		"limit": "100",
 	}
-	if err := g.signedGet("/api/v4/futures/usdt/position_close", params, creds, &resp); err != nil {
+	if err := g.signedGet(ctx, "/api/v4/futures/usdt/position_close", params, creds, &resp); err != nil {
 		return nil, nil
 	}
 	var result []ClosedTrade
@@ -148,12 +149,12 @@ func (g *Gate) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]Close
 
 // --- Prices ---
 
-func (g *Gate) GetPrices(_ []string) (map[string]float64, error) {
+func (g *Gate) GetPrices(ctx context.Context, _ []string) (map[string]float64, error) {
 	var resp []struct {
 		CurrencyPair string `json:"currency_pair"`
 		Last         string `json:"last"`
 	}
-	if err := getPublic(gateBaseURL+"/api/v4/spot/tickers", &resp); err != nil {
+	if err := getPublic(ctx, gateBaseURL+"/api/v4/spot/tickers", &resp); err != nil {
 		return nil, fmt.Errorf("gate prices: %w", err)
 	}
 	prices := make(map[string]float64, len(resp))

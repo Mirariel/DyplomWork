@@ -97,11 +97,11 @@ func (s *DCAService) CheckAndBuy(ctx context.Context) {
 			return
 		default:
 		}
-		s.executeBuy(bot)
+		s.executeBuy(ctx, bot)
 	}
 }
 
-func (s *DCAService) executeBuy(bot models.DCABot) {
+func (s *DCAService) executeBuy(ctx context.Context, bot models.DCABot) {
 	// Отримуємо поточну ціну для розрахунку кількості
 	currentPrice := s.price.LivePriceFor(bot.Exchange, bot.Symbol)
 	if currentPrice <= 0 {
@@ -125,7 +125,7 @@ func (s *DCAService) executeBuy(bot models.DCABot) {
 		return
 	}
 
-	placed, err := placeTrackedOrder(s.orders, at.Trader, at.Creds,
+	placed, err := placeTrackedOrder(ctx, s.orders, at.Trader, at.Creds,
 		botOrder{BotID: bot.ID, CredentialID: bot.CredentialID, MarketID: bot.MarketID},
 		exchange.PlaceOrderRequest{
 			Symbol:   bot.Symbol,

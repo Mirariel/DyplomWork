@@ -1,6 +1,7 @@
 package exchange
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strconv"
@@ -20,7 +21,7 @@ func (b *Binance) Name() string { return "binance" }
 
 // --- Balances ---
 
-func (b *Binance) GetBalances(creds Credentials) ([]Balance, error) {
+func (b *Binance) GetBalances(ctx context.Context, creds Credentials) ([]Balance, error) {
 	ts := nowMs()
 	query := fmt.Sprintf("timestamp=%d", ts)
 	sig := hmacSHA256(creds.APISecret, query)
@@ -36,7 +37,7 @@ func (b *Binance) GetBalances(creds Credentials) ([]Balance, error) {
 		Msg  string `json:"msg"`
 	}
 
-	if err := getJSON(url, map[string]string{"X-MBX-APIKEY": creds.APIKey}, &resp); err != nil {
+	if err := getJSON(ctx, url, map[string]string{"X-MBX-APIKEY": creds.APIKey}, &resp); err != nil {
 		return nil, fmt.Errorf("binance balances: %w", err)
 	}
 	if resp.Code != 0 && resp.Msg != "" {
@@ -55,7 +56,7 @@ func (b *Binance) GetBalances(creds Credentials) ([]Balance, error) {
 
 // --- Open Positions ---
 
-func (b *Binance) GetOpenPositions(creds Credentials) ([]Position, error) {
+func (b *Binance) GetOpenPositions(ctx context.Context, creds Credentials) ([]Position, error) {
 	ts := nowMs()
 	query := fmt.Sprintf("timestamp=%d", ts)
 	sig := hmacSHA256(creds.APISecret, query)
@@ -76,7 +77,7 @@ func (b *Binance) GetOpenPositions(creds Credentials) ([]Position, error) {
 		Msg              string `json:"msg"`
 	}
 
-	if err := getJSON(url, map[string]string{"X-MBX-APIKEY": creds.APIKey}, &resp); err != nil {
+	if err := getJSON(ctx, url, map[string]string{"X-MBX-APIKEY": creds.APIKey}, &resp); err != nil {
 		// Binance повертає порожній масив якщо нема ф'ючерсного акаунту — не помилка
 		return nil, nil
 	}
@@ -123,7 +124,7 @@ func (b *Binance) GetOpenPositions(creds Credentials) ([]Position, error) {
 
 // --- Closed Trades (через income REALIZED_PNL) ---
 
-func (b *Binance) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]ClosedTrade, error) {
+func (b *Binance) GetClosedTrades(ctx context.Context, creds Credentials, startMs, endMs int64) ([]ClosedTrade, error) {
 	ts := nowMs()
 	query := fmt.Sprintf("incomeType=REALIZED_PNL&limit=1000&startTime=%d&endTime=%d&timestamp=%d",
 		startMs, endMs, ts)
@@ -138,7 +139,7 @@ func (b *Binance) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]Cl
 		Msg    string `json:"msg"`
 	}
 
-	if err := getJSON(url, map[string]string{"X-MBX-APIKEY": creds.APIKey}, &resp); err != nil {
+	if err := getJSON(ctx, url, map[string]string{"X-MBX-APIKEY": creds.APIKey}, &resp); err != nil {
 		return nil, nil // немає ф'ючерсного акаунту — не помилка
 	}
 
@@ -162,7 +163,7 @@ func (b *Binance) GetClosedTrades(creds Credentials, startMs, endMs int64) ([]Cl
 
 // --- Prices ---
 
-func (b *Binance) GetPrices(symbols []string) (map[string]float64, error) {
+func (b *Binance) GetPrices(ctx context.Context, symbols []string) (map[string]float64, error) {
 	url := binanceSpotURL + "/api/v3/ticker/price"
 
 	var resp []struct {
@@ -170,7 +171,7 @@ func (b *Binance) GetPrices(symbols []string) (map[string]float64, error) {
 		Price  string `json:"price"`
 	}
 
-	if err := getPublic(url, &resp); err != nil {
+	if err := getPublic(ctx, url, &resp); err != nil {
 		return nil, fmt.Errorf("binance prices: %w", err)
 	}
 
@@ -190,10 +191,10 @@ var _ SpotTrader = (*Binance)(nil)
 
 // GetRecentTrades повертає спот-угоди Binance за діапазон часу.
 // Binance потребує symbol — тому запитуємо по ТОП монетах.
-func (b *Binance) GetRecentTrades(creds Credentials, startMs, endMs int64) ([]SpotTrade, error) {
+func (b *Binance) GetRecentTrades(ctx context.Context, creds Credentials, startMs, endMs int64) ([]SpotTrade, error) {
 	// Binance /api/v3/myTrades потребує конкретний symbol.
 	// Отримуємо всі відомі символи через account balances і запитуємо для кожного.
-	balances, err := b.GetBalances(creds)
+	balances, err := b.GetBalances(ctx, creds)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +221,7 @@ func (b *Binance) GetRecentTrades(creds Credentials, startMs, endMs int64) ([]Sp
 			Code            int    `json:"code"`
 			Msg             string `json:"msg"`
 		}
-		if err := getJSON(url, map[string]string{"X-MBX-APIKEY": creds.APIKey}, &resp); err != nil {
+		if err := getJSON(ctx, url, map[string]string{"X-MBX-APIKEY": creds.APIKey}, &resp); err != nil {
 			continue
 		}
 		for _, t := range resp {

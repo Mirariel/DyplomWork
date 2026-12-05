@@ -1,6 +1,7 @@
 package exchange
 
 import (
+	"context"
 	"errors"
 	"time"
 )
@@ -73,16 +74,16 @@ type SpotTrade struct {
 // Перевіряти через type assertion: if st, ok := ex.(exchange.SpotTrader); ok { ... }
 // Реалізовано: Binance, OKX, Bybit.
 type SpotTrader interface {
-	GetRecentTrades(creds Credentials, startMs, endMs int64) ([]SpotTrade, error)
+	GetRecentTrades(ctx context.Context, creds Credentials, startMs, endMs int64) ([]SpotTrade, error)
 }
 
 // Exchange — інтерфейс, який мають реалізувати всі адаптери бірж
 type Exchange interface {
 	Name() string
-	GetBalances(creds Credentials) ([]Balance, error)
-	GetOpenPositions(creds Credentials) ([]Position, error)
-	GetClosedTrades(creds Credentials, startMs, endMs int64) ([]ClosedTrade, error)
-	GetPrices(symbols []string) (map[string]float64, error)
+	GetBalances(ctx context.Context, creds Credentials) ([]Balance, error)
+	GetOpenPositions(ctx context.Context, creds Credentials) ([]Position, error)
+	GetClosedTrades(ctx context.Context, creds Credentials, startMs, endMs int64) ([]ClosedTrade, error)
+	GetPrices(ctx context.Context, symbols []string) (map[string]float64, error)
 }
 
 // DefaultHistoryLookback — глибина історії закритих угод при повному синку
