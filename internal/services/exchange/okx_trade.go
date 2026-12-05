@@ -38,6 +38,7 @@ func (o *OKX) PlaceOrder(ctx context.Context, creds Credentials, req PlaceOrderR
 		"OK-ACCESS-TIMESTAMP":  ts,
 		"OK-ACCESS-PASSPHRASE": creds.Passphrase,
 	}
+	okxDemo(creds, headers)
 
 	var resp struct {
 		Code string `json:"code"`
@@ -91,6 +92,7 @@ func (o *OKX) CancelOrder(ctx context.Context, creds Credentials, req CancelOrde
 		"OK-ACCESS-TIMESTAMP":  ts,
 		"OK-ACCESS-PASSPHRASE": creds.Passphrase,
 	}
+	okxDemo(creds, headers)
 
 	var resp struct {
 		Code string `json:"code"`
@@ -116,6 +118,7 @@ func (o *OKX) GetOrderStatus(ctx context.Context, creds Credentials, req CancelO
 		"OK-ACCESS-TIMESTAMP":  ts,
 		"OK-ACCESS-PASSPHRASE": creds.Passphrase,
 	}
+	okxDemo(creds, headers)
 
 	var resp struct {
 		Code string `json:"code"`

@@ -70,6 +70,7 @@ export interface Credential {
   label: string
   api_key_hint: string
   has_passphrase: boolean
+  is_demo: boolean // ключ Demo Trading (без реальних грошей)
   is_active: boolean
   last_sync_at: string | null
   last_sync_error: string | null
@@ -89,6 +90,7 @@ export interface AddCredentialPayload {
   api_key: string
   api_secret: string
   passphrase?: string
+  is_demo?: boolean
 }
 
 // LivePosition — position data from WS broadcast (not from DB)

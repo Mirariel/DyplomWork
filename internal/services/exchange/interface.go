@@ -14,6 +14,9 @@ type Credentials struct {
 	APIKey     string
 	APISecret  string
 	Passphrase string // тільки для OKX
+	// Demo — ключ Demo Trading: запити з ключем ідуть на демо-сервер біржі
+	// (Binance demo-api / demo-fapi, Bybit api-demo, OKX — заголовок x-simulated-trading).
+	Demo bool
 }
 
 // Balance — спот-баланс одного активу

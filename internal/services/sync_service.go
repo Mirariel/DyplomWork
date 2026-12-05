@@ -532,7 +532,7 @@ func (s *SyncService) getCredentials(userID int64) ([]credWithKeys, error) {
 
 	result := make([]credWithKeys, 0, len(raw))
 	for _, c := range raw {
-		creds, err := s.encryption.DecryptCredentials(c.ApiKeyEncrypted, c.ApiSecretEncrypted, c.PassphraseEncrypted)
+		creds, err := s.encryption.DecryptCredentials(&c)
 		if err != nil {
 			s.logger.Error("sync: credentials skipped", "credential_id", c.ID, "exchange", c.Exchange, "error", err)
 			continue

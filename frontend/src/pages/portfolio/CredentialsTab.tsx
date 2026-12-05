@@ -38,6 +38,8 @@ export function CredentialsTab() {
 
   const [exchange, setExchange] = useState('binance')
   const needsPassphrase = exchange === 'okx' || exchange === 'kucoin'
+  // Demo Trading є лише в бірж з торгівлею через API
+  const supportsDemo = exchange === 'binance' || exchange === 'okx' || exchange === 'bybit'
 
   const handleAdd = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -50,6 +52,7 @@ export function CredentialsTab() {
     }
     const passphrase = fd.get('passphrase') as string
     if (passphrase) payload.passphrase = passphrase
+    if (supportsDemo && fd.get('is_demo') === 'on') payload.is_demo = true
     addMutation.mutate(payload)
   }
 
@@ -67,6 +70,11 @@ export function CredentialsTab() {
                 <p className="text-sm font-medium text-white capitalize">
                   {c.exchange}
                   {c.label && <span className="text-slate-400 font-normal"> — {c.label}</span>}
+                  {c.is_demo && (
+                    <span className="ml-2 align-middle text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300" title="Demo Trading: віртуальний баланс біржі">
+                      Demo
+                    </span>
+                  )}
                 </p>
                 <p className="text-xs text-slate-500 mt-0.5 font-mono">{c.api_key_hint || '••••••••'}</p>
                 <p className="text-xs text-slate-600 mt-0.5">
@@ -149,6 +157,18 @@ export function CredentialsTab() {
               </div>
             )}
           </div>
+          {supportsDemo && (
+            <label className="flex items-start gap-2 text-sm text-slate-300 cursor-pointer">
+              <input name="is_demo" type="checkbox" className="mt-0.5" />
+              <span>
+                Demo Trading key
+                <span className="block text-xs text-slate-500">
+                  Orders go to the exchange&apos;s demo server with a virtual balance. Create the key in the
+                  exchange&apos;s demo mode — it does not work on the real server.
+                </span>
+              </span>
+            </label>
+          )}
           <div className="flex gap-2 pt-1">
             <button type="submit" disabled={addMutation.isPending}
               className="px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm font-medium rounded-lg transition-colors">

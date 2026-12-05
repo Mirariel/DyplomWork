@@ -23,25 +23,25 @@ func IsAccountSetupError(err error) bool {
 		errors.Is(err, ErrTradingNotSupported)
 }
 
-// DecryptCredentials розшифровує ключі рядка api_credentials.
+// DecryptCredentials розшифровує ключі рядка api_credentials (і переносить позначку demo).
 // Passphrase (OKX, KuCoin), що не розшифровується, — теж помилка: інакше
 // біржа отримала б порожню passphrase і відповіла б невиразною помилкою підпису.
-func (e *EncryptionService) DecryptCredentials(apiKeyEnc, apiSecretEnc string, passphraseEnc *string) (exchange.Credentials, error) {
-	apiKey, err := e.Decrypt(apiKeyEnc)
+func (e *EncryptionService) DecryptCredentials(c *models.ApiCredential) (exchange.Credentials, error) {
+	apiKey, err := e.Decrypt(c.ApiKeyEncrypted)
 	if err != nil {
 		return exchange.Credentials{}, fmt.Errorf("decrypt api key: %w", err)
 	}
-	apiSecret, err := e.Decrypt(apiSecretEnc)
+	apiSecret, err := e.Decrypt(c.ApiSecretEncrypted)
 	if err != nil {
 		return exchange.Credentials{}, fmt.Errorf("decrypt api secret: %w", err)
 	}
 	passphrase := ""
-	if passphraseEnc != nil && *passphraseEnc != "" {
-		if passphrase, err = e.Decrypt(*passphraseEnc); err != nil {
+	if c.PassphraseEncrypted != nil && *c.PassphraseEncrypted != "" {
+		if passphrase, err = e.Decrypt(*c.PassphraseEncrypted); err != nil {
 			return exchange.Credentials{}, fmt.Errorf("decrypt passphrase: %w", err)
 		}
 	}
-	return exchange.Credentials{APIKey: apiKey, APISecret: apiSecret, Passphrase: passphrase}, nil
+	return exchange.Credentials{APIKey: apiKey, APISecret: apiSecret, Passphrase: passphrase, Demo: c.IsDemo}, nil
 }
 
 // AccountTrader — розшифровані ключі біржового акаунту і адаптери його біржі.
@@ -84,7 +84,7 @@ func ResolveTrader(
 	if at.Trader, ok = at.Ex.(exchange.Trader); !ok {
 		return at, fmt.Errorf("%w: %s", ErrTradingNotSupported, c.Exchange)
 	}
-	if at.Creds, err = enc.DecryptCredentials(c.ApiKeyEncrypted, c.ApiSecretEncrypted, c.PassphraseEncrypted); err != nil {
+	if at.Creds, err = enc.DecryptCredentials(c); err != nil {
 		return at, fmt.Errorf("credential %d: %w", *credentialID, err)
 	}
 	return at, nil

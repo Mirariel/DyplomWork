@@ -4,7 +4,7 @@ import { X, ExternalLink } from 'lucide-react'
 import { getCredentials, placeOrder, createBot, createDCA } from '../api'
 import type { PlaceOrderPayload, CreateBotPayload, CreateDCAPayload } from '../api'
 import PriceChart from './PriceChart'
-import AccountSelect, { useActiveCredentials, apiErrorMessage } from './AccountSelect'
+import AccountSelect, { credentialLabel, useActiveCredentials, apiErrorMessage } from './AccountSelect'
 import { fmt$ } from '../lib/format'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -171,7 +171,7 @@ function TradeTab({ symbol, currentPrice }: { symbol: string; currentPrice: numb
               className="w-full bg-slate-700 border border-slate-600 text-slate-200 text-sm rounded-lg px-3 py-2 focus:outline-none focus:border-blue-500"
             >
               {activeCreds.map((c) => (
-                <option key={c.id} value={c.id}>{c.label || `${c.exchange.toUpperCase()} (${c.api_key_hint})`}</option>
+                <option key={c.id} value={c.id}>{credentialLabel(c)}</option>
               ))}
             </select>
           </div>

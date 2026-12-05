@@ -25,7 +25,7 @@ func (b *Binance) GetBalances(ctx context.Context, creds Credentials) ([]Balance
 	ts := nowMs()
 	query := fmt.Sprintf("timestamp=%d", ts)
 	sig := hmacSHA256(creds.APISecret, query)
-	url := fmt.Sprintf("%s/api/v3/account?%s&signature=%s", binanceSpotURL, query, sig)
+	url := fmt.Sprintf("%s/api/v3/account?%s&signature=%s", binanceSpotBase(creds), query, sig)
 
 	var resp struct {
 		Balances []struct {
@@ -60,7 +60,7 @@ func (b *Binance) GetOpenPositions(ctx context.Context, creds Credentials) ([]Po
 	ts := nowMs()
 	query := fmt.Sprintf("timestamp=%d", ts)
 	sig := hmacSHA256(creds.APISecret, query)
-	url := fmt.Sprintf("%s/fapi/v2/positionRisk?%s&signature=%s", binanceFuturesURL, query, sig)
+	url := fmt.Sprintf("%s/fapi/v2/positionRisk?%s&signature=%s", binanceFuturesBase(creds), query, sig)
 
 	var resp []struct {
 		Symbol           string `json:"symbol"`
@@ -129,7 +129,7 @@ func (b *Binance) GetClosedTrades(ctx context.Context, creds Credentials, startM
 	query := fmt.Sprintf("incomeType=REALIZED_PNL&limit=1000&startTime=%d&endTime=%d&timestamp=%d",
 		startMs, endMs, ts)
 	sig := hmacSHA256(creds.APISecret, query)
-	url := fmt.Sprintf("%s/fapi/v1/income?%s&signature=%s", binanceFuturesURL, query, sig)
+	url := fmt.Sprintf("%s/fapi/v1/income?%s&signature=%s", binanceFuturesBase(creds), query, sig)
 
 	var resp []struct {
 		Symbol string `json:"symbol"`
@@ -206,7 +206,7 @@ func (b *Binance) GetRecentTrades(ctx context.Context, creds Credentials, startM
 		query := fmt.Sprintf("symbol=%s&startTime=%d&endTime=%d&limit=200&timestamp=%d",
 			sym, startMs, endMs, ts)
 		sig := hmacSHA256(creds.APISecret, query)
-		url := fmt.Sprintf("%s/api/v3/myTrades?%s&signature=%s", binanceSpotURL, query, sig)
+		url := fmt.Sprintf("%s/api/v3/myTrades?%s&signature=%s", binanceSpotBase(creds), query, sig)
 
 		var resp []struct {
 			Symbol          string `json:"symbol"`

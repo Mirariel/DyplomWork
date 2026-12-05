@@ -23,23 +23,27 @@ func TestDecryptCredentials(t *testing.T) {
 	secret, _ := enc.Encrypt("secret")
 	pass, _ := enc.Encrypt("pass")
 
-	got, err := enc.DecryptCredentials(key, secret, &pass)
-	if err != nil || got != (exchange.Credentials{APIKey: "key", APISecret: "secret", Passphrase: "pass"}) {
+	cred := func(k, s string, p *string, demo bool) *models.ApiCredential {
+		return &models.ApiCredential{ApiKeyEncrypted: k, ApiSecretEncrypted: s, PassphraseEncrypted: p, IsDemo: demo}
+	}
+
+	got, err := enc.DecryptCredentials(cred(key, secret, &pass, true))
+	if err != nil || got != (exchange.Credentials{APIKey: "key", APISecret: "secret", Passphrase: "pass", Demo: true}) {
 		t.Errorf("full: %+v %v", got, err)
 	}
 	empty := ""
-	if got, err := enc.DecryptCredentials(key, secret, &empty); err != nil || got.Passphrase != "" {
+	if got, err := enc.DecryptCredentials(cred(key, secret, &empty, false)); err != nil || got.Passphrase != "" {
 		t.Errorf("empty passphrase: %+v %v", got, err)
 	}
-	if _, err := enc.DecryptCredentials(key, secret, nil); err != nil {
+	if _, err := enc.DecryptCredentials(cred(key, secret, nil, false)); err != nil {
 		t.Errorf("no passphrase: %v", err)
 	}
 	// Раніше зіпсована passphrase мовчки ставала порожньою
 	bad := "not-base64!"
-	if _, err := enc.DecryptCredentials(key, secret, &bad); err == nil {
+	if _, err := enc.DecryptCredentials(cred(key, secret, &bad, false)); err == nil {
 		t.Error("broken passphrase must fail")
 	}
-	if _, err := enc.DecryptCredentials("not-base64!", secret, nil); err == nil {
+	if _, err := enc.DecryptCredentials(cred("not-base64!", secret, nil, false)); err == nil {
 		t.Error("broken api key must fail")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"github.com/okochadmytro/tradetracker/internal/middleware"
 	"github.com/okochadmytro/tradetracker/internal/models"
 	"github.com/okochadmytro/tradetracker/internal/services"
+	"github.com/okochadmytro/tradetracker/internal/services/exchange"
 	"github.com/okochadmytro/tradetracker/internal/validator"
 )
 
@@ -96,6 +97,8 @@ type addCredentialRequest struct {
 	APIKey     string `json:"api_key"    validate:"required,min=16"`
 	APISecret  string `json:"api_secret" validate:"required,min=16"`
 	Passphrase string `json:"passphrase"`
+	// IsDemo — ключ Demo Trading (Binance, OKX, Bybit): торгівля без реальних грошей
+	IsDemo bool `json:"is_demo"`
 }
 
 // POST /api/portfolio/credentials
@@ -108,6 +111,9 @@ func (h *PortfolioHandler) AddCredential(c *fiber.Ctx) error {
 	}
 	if err := validator.Validate(&body); err != nil {
 		return fail(c, fiber.StatusUnprocessableEntity, err.Error())
+	}
+	if body.IsDemo && !exchange.SupportsDemo(body.Exchange) {
+		return fail(c, fiber.StatusUnprocessableEntity, "demo trading is available only for binance, okx and bybit")
 	}
 
 	encKey, err := h.encryption.Encrypt(body.APIKey)
@@ -132,6 +138,7 @@ func (h *PortfolioHandler) AddCredential(c *fiber.Ctx) error {
 		ApiKeyHint:         hint,
 		ApiKeyEncrypted:    encKey,
 		ApiSecretEncrypted: encSecret,
+		IsDemo:             body.IsDemo,
 		IsActive:           true,
 	}
 

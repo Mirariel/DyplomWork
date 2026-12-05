@@ -87,13 +87,13 @@ func okxSign(method, path, queryString, apiSecret string) (string, string) {
 
 func (o *OKX) authHeaders(method, path, query string, creds Credentials) map[string]string {
 	ts, sign := okxSign(method, path, query, creds.APISecret)
-	return map[string]string{
+	return okxDemo(creds, map[string]string{
 		"Content-Type":         "application/json",
 		"OK-ACCESS-KEY":        creds.APIKey,
 		"OK-ACCESS-SIGN":       sign,
 		"OK-ACCESS-TIMESTAMP":  ts,
 		"OK-ACCESS-PASSPHRASE": creds.Passphrase,
-	}
+	})
 }
 
 func (o *OKX) get(ctx context.Context, path string, params map[string]string, creds Credentials, dest interface{}) error {

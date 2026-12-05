@@ -21,6 +21,7 @@ type ApiCredential struct {
 	ApiSecretEncrypted  string     `db:"api_secret_encrypted"  json:"-"`
 	PassphraseEncrypted *string    `db:"passphrase_encrypted"  json:"-"`
 	HasPassphrase       bool       `db:"-"                     json:"has_passphrase"`
+	IsDemo              bool       `db:"is_demo"               json:"is_demo"` // Demo Trading біржі
 	IsActive            bool       `db:"is_active"             json:"is_active"`
 	LastSyncAt          *time.Time `db:"last_sync_at"          json:"last_sync_at"`
 	LastSyncError       *string    `db:"last_sync_error"       json:"last_sync_error"`
@@ -30,7 +31,7 @@ type ApiCredential struct {
 
 // CredentialColumns — явний список колонок api_credentials.
 const CredentialColumns = `id, user_id, exchange, label, api_key_hint, api_key_encrypted,
-	api_secret_encrypted, passphrase_encrypted, is_active, last_sync_at, last_sync_error,
+	api_secret_encrypted, passphrase_encrypted, is_demo, is_active, last_sync_at, last_sync_error,
 	created_at, updated_at`
 
 // BalanceView — спот-баланс одного акаунту (balances) у форматі відповіді
@@ -287,9 +288,9 @@ func (r *PortfolioRepository) GetCredentialsByIDs(ids []int64, userID int64) ([]
 func (r *PortfolioRepository) UpsertCredential(cred *ApiCredential) error {
 	res, err := r.db.NamedExec(`
 		INSERT INTO api_credentials
-			(user_id, exchange, label, api_key_hint, api_key_encrypted, api_secret_encrypted, passphrase_encrypted, is_active)
+			(user_id, exchange, label, api_key_hint, api_key_encrypted, api_secret_encrypted, passphrase_encrypted, is_demo, is_active)
 		VALUES
-			(:user_id, :exchange, :label, :api_key_hint, :api_key_encrypted, :api_secret_encrypted, :passphrase_encrypted, :is_active)
+			(:user_id, :exchange, :label, :api_key_hint, :api_key_encrypted, :api_secret_encrypted, :passphrase_encrypted, :is_demo, :is_active)
 	`, cred)
 	if err != nil {
 		return err
