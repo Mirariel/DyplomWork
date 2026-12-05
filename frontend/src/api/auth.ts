@@ -9,8 +9,8 @@ export interface User {
   created_at: string
 }
 
+// Токен приходить лише в httpOnly cookie, у тілі — тільки користувач.
 export interface AuthResponse {
-  token: string
   user: User
 }
 

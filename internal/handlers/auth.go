@@ -30,6 +30,9 @@ type loginRequest struct {
 	Password string `json:"password" validate:"required"`
 }
 
+// tokenTTL — термін дії JWT і cookie.
+const tokenTTL = 30 * 24 * time.Hour
+
 // POST /api/auth/register
 func (h *AuthHandler) Register(c *fiber.Ctx) error {
 	var req registerRequest
@@ -51,10 +54,7 @@ func (h *AuthHandler) Register(c *fiber.Ctx) error {
 	}
 
 	h.setTokenCookie(c, token)
-	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
-		"token": token,
-		"user":  user,
-	})
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"user": user})
 }
 
 // POST /api/auth/login
@@ -78,19 +78,12 @@ func (h *AuthHandler) Login(c *fiber.Ctx) error {
 	}
 
 	h.setTokenCookie(c, token)
-	return c.JSON(fiber.Map{
-		"token": token,
-		"user":  user,
-	})
+	return c.JSON(fiber.Map{"user": user})
 }
 
 // POST /api/auth/logout
 func (h *AuthHandler) Logout(c *fiber.Ctx) error {
-	c.Cookie(&fiber.Cookie{
-		Name:    "token",
-		Value:   "",
-		Expires: time.Now().Add(-time.Hour),
-	})
+	h.writeTokenCookie(c, "", time.Now().Add(-time.Hour))
 	return c.JSON(fiber.Map{"status": "ok"})
 }
 
@@ -159,7 +152,7 @@ func (h *AuthHandler) generateToken(user *models.User) (string, error) {
 		UserID:   user.ID,
 		Username: user.Username,
 		RegisteredClaims: jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(30 * 24 * time.Hour)),
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(tokenTTL)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 		},
 	}
@@ -167,12 +160,22 @@ func (h *AuthHandler) generateToken(user *models.User) (string, error) {
 	return token.SignedString([]byte(h.jwtSecret))
 }
 
+// setTokenCookie — JWT лише в httpOnly cookie: у тілі відповіді токена немає,
+// тож JavaScript сторінки (і XSS) до нього не дістається.
 func (h *AuthHandler) setTokenCookie(c *fiber.Ctx, token string) {
+	h.writeTokenCookie(c, token, time.Now().Add(tokenTTL))
+}
+
+// writeTokenCookie — ті самі атрибути для входу й виходу, інакше браузер не
+// замінить cookie. Secure — коли запит прийшов по HTTPS (і за проксі).
+func (h *AuthHandler) writeTokenCookie(c *fiber.Ctx, value string, expires time.Time) {
 	c.Cookie(&fiber.Cookie{
-		Name:     "token",
-		Value:    token,
-		Expires:  time.Now().Add(30 * 24 * time.Hour),
+		Name:     middleware.TokenCookie,
+		Value:    value,
+		Path:     "/",
+		Expires:  expires,
 		HTTPOnly: true,
+		Secure:   c.Protocol() == "https" || c.Get("X-Forwarded-Proto") == "https",
 		SameSite: "Strict",
 	})
 }
