@@ -33,7 +33,9 @@ func main() {
 	db := svc.ConnectDB()
 	defer db.Close()
 	enc := svc.Encryption()
-	priceStore := svc.PriceStore(svc.Redis())
+	redisClient := svc.Redis()
+	priceStore := svc.PriceStore(redisClient)
+	locker := svc.Locker(redisClient)
 
 	// Repositories
 	portfolioRepo := models.NewPortfolioRepository(db)
@@ -80,30 +82,41 @@ func main() {
 	}
 
 	// ── Scheduler ─────────────────────────────────────────────────────────────
-	sched := scheduler.New(logger)
+	sched := scheduler.New(logger).WithLocker(locker, "trading")
+
+	// Смарт-ордери перевіряються і з NATS (кожне оновлення цін), і резервним таймером:
+	// один lock на обидва шляхи, щоб той самий ордер не спрацював двічі.
+	runSmartOrders := func(ctx context.Context) {
+		if _, err := locker.TryRun(ctx, "tt:job:trading:smart-orders", 0, smartOrderService.CheckAndTrigger); err != nil {
+			logger.Warn("smart-orders: lock failed", "error", err)
+		}
+	}
 
 	// Smart orders: event-driven via NATS; timer is a safety fallback
 	sched.Register(scheduler.Job{
 		Name:     "smart-orders-fallback",
 		Interval: 30 * time.Second,
-		Fn:       smartOrderService.CheckAndTrigger,
+		Fn:       runSmartOrders,
 	})
 
 	sched.Register(
 		scheduler.Job{
-			Name:     "grid-bots",
-			Interval: 10 * time.Second,
-			Fn:       botService.CheckBots,
+			Name:      "grid-bots",
+			Interval:  10 * time.Second,
+			Fn:        botService.CheckBots,
+			Exclusive: true,
 		},
 		scheduler.Job{
-			Name:     "order-status",
-			Interval: 20 * time.Second,
-			Fn:       orderStatusService.RefreshOpen,
+			Name:      "order-status",
+			Interval:  20 * time.Second,
+			Fn:        orderStatusService.RefreshOpen,
+			Exclusive: true,
 		},
 		scheduler.Job{
-			Name:     "dca-bots",
-			Interval: 5 * time.Minute,
-			Fn:       dcaService.CheckAndBuy,
+			Name:      "dca-bots",
+			Interval:  5 * time.Minute,
+			Fn:        dcaService.CheckAndBuy,
+			Exclusive: true,
 		},
 		scheduler.Job{
 			Name:     "metrics-update",
@@ -144,7 +157,7 @@ func main() {
 			}
 			logger.Debug("trading: prices updated, checking smart orders",
 				"symbols", len(msg.Prices))
-			smartOrderService.CheckAndTrigger(ctx)
+			runSmartOrders(ctx)
 		}); err != nil {
 			logger.Warn("NATS subscribe failed", "error", err)
 		}

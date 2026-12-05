@@ -28,7 +28,8 @@ func main() {
 
 	// PriceService для live цін при розрахунку snapshots (читає з Redis якщо доступний)
 	var priceService *services.PriceService
-	if redisClient := svc.Redis(); redisClient != nil {
+	redisClient := svc.Redis()
+	if redisClient != nil {
 		priceService = services.NewPriceService(db, cache.NewRedisPriceStore(redisClient), logger)
 		logger.Info("analytics: price cache via Redis", "url", cfg.RedisURL)
 	} else {
@@ -45,10 +46,11 @@ func main() {
 	// Це єдиний планувальник знімків: trading їх не пише.
 	// При першому запуску — одразу, без очікування першого тіку.
 	ctx, cancel := context.WithCancel(context.Background())
-	sched := scheduler.New(logger)
+	sched := scheduler.New(logger).WithLocker(svc.Locker(redisClient), "analytics")
 	sched.Register(scheduler.Job{
-		Name:     "snapshots",
-		Interval: 1 * time.Minute,
+		Name:      "snapshots",
+		Interval:  1 * time.Minute,
+		Exclusive: true,
 		Fn: func(c context.Context) {
 			analyticsService.TakeAllSnapshots(c)
 		},

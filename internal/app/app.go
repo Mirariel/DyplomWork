@@ -31,6 +31,7 @@ import (
 	"github.com/okochadmytro/tradetracker/internal/cache"
 	"github.com/okochadmytro/tradetracker/internal/config"
 	"github.com/okochadmytro/tradetracker/internal/database"
+	"github.com/okochadmytro/tradetracker/internal/lock"
 	"github.com/okochadmytro/tradetracker/internal/metrics"
 	"github.com/okochadmytro/tradetracker/internal/services"
 )
@@ -103,6 +104,15 @@ func (s *Service) PriceStore(redis *goredis.Client) cache.PriceStorer {
 	}
 	s.Logger.Info("price cache: in-memory (not shared between services)")
 	return cache.NewMemoryPriceStore()
+}
+
+// Locker — lock фонових задач: Redis (кілька копій сервісу) або в пам'яті.
+func (s *Service) Locker(redis *goredis.Client) lock.Locker {
+	if redis != nil {
+		return lock.NewRedis(redis)
+	}
+	s.Logger.Warn("job lock: in-memory, run a single instance of " + s.Name)
+	return lock.NewLocal()
 }
 
 // NewFiber — Fiber з помилками у форматі API ({"error": ...}), recover і метриками.
