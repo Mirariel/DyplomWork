@@ -205,6 +205,7 @@ export interface Bot {
   grids: number
   qty_per_grid: number
   total_profit: number
+  error_message?: string
   created_at: string
   updated_at: string
   grid_levels?: GridLevel[]
@@ -213,10 +214,14 @@ export interface Bot {
 export interface GridLevel {
   id: number
   bot_id: number
+  level: number
   price: number
+  entry_price?: number
   side: string
   status: string
-  order_id: string
+  exchange_order_id?: string
+  attempts: number
+  last_error?: string
 }
 
 export interface CreateBotPayload {

@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -11,9 +13,19 @@ import (
 )
 
 // BotService керує grid-ботами.
-// Start — ініціалізує сітку і виставляє ордери.
-// Stop — скасовує всі відкриті ордери.
-// CheckBots — перевіряє виконання ордерів і поновлює сітку (викликати кожні 10с).
+//
+// Сітка: grids+1 рівнів між price_low і price_high. При старті рівні нижче
+// поточної ціни отримують buy, вище — sell, а найближчий до ціни рівень
+// лишається порожнім. Виконався buy на рівні L → sell на L+1; виконався sell
+// на L → buy на L-1. Зустрічний ордер завжди потрапляє на порожній рівень, тож
+// на одному рівні ніколи не буває двох ордерів.
+//
+// Прибуток рахується лише при виконанні sell, виставленого після купівлі
+// ботом: (ціна продажу − entry_price) × кількість. Комісії біржі не враховано.
+//
+// Ордер рівня не вдалося виставити (мережа, баланс) → рівень лишається
+// pending, CheckBots повторює спробу; після gridMaxAttempts рівень скасовується,
+// а бот отримує попередження в error_message.
 type BotService struct {
 	bots      *models.BotRepository
 	orders    *models.OrderRepository // ордери сітки — рядки orders з bot_id
@@ -22,6 +34,11 @@ type BotService struct {
 	exchanges map[string]exchange.Exchange
 	logger    *slog.Logger
 }
+
+const (
+	gridMaxAttempts   = 5  // спроб виставити ордер рівня
+	gridRetryAfterSec = 60 // пауза між спробами
+)
 
 func NewBotService(
 	bots *models.BotRepository,
@@ -40,8 +57,30 @@ func NewBotService(
 	}
 }
 
+// errBotSetup — помилка, яку повтор не виправить (немає ключа, біржа без торгівлі).
+var errBotSetup = errors.New("bot setup")
+
+// botTrader — розшифровані ключі акаунту бота і торговий адаптер його біржі.
+func (s *BotService) botTrader(bot *models.Bot) (exchange.Credentials, exchange.Trader, error) {
+	creds, err := GetAccountCreds(s.portfolio, s.enc, bot.UserID, bot.CredentialID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, exchange.ErrNoCredentials) {
+			return creds, nil, fmt.Errorf("%w: no active credentials for %s", errBotSetup, bot.Exchange)
+		}
+		return creds, nil, fmt.Errorf("credentials for %s: %w", bot.Exchange, err)
+	}
+	ex, ok := s.exchanges[bot.Exchange]
+	if !ok {
+		return creds, nil, fmt.Errorf("%w: unknown exchange %s", errBotSetup, bot.Exchange)
+	}
+	trader, ok := ex.(exchange.Trader)
+	if !ok {
+		return creds, nil, fmt.Errorf("%w: %s does not support trading", errBotSetup, bot.Exchange)
+	}
+	return creds, trader, nil
+}
+
 // Start запускає бота: розраховує сітку, виставляє ордери, ставить статус running.
-// Потокобезпечно — кожен виклик ізольований по botID.
 func (s *BotService) Start(botID, userID int64, currentPrice float64) error {
 	bot, err := s.bots.GetByID(botID, userID)
 	if err != nil {
@@ -57,140 +96,91 @@ func (s *BotService) Start(botID, userID int64, currentPrice float64) error {
 		return fmt.Errorf("grids must be at least 2")
 	}
 
-	creds, err := GetAccountCreds(s.portfolio, s.enc, userID, bot.CredentialID)
+	creds, trader, err := s.botTrader(bot)
 	if err != nil {
-		return fmt.Errorf("no credentials for %s: %w", bot.Exchange, err)
+		return err
 	}
 
-	ex, ok := s.exchanges[bot.Exchange]
-	if !ok {
-		return fmt.Errorf("unknown exchange: %s", bot.Exchange)
+	// Перезапуск після помилки: ордери попередньої сітки ще можуть висіти на біржі
+	if bot.Status == "error" {
+		s.cancelOpenOrders(bot, creds, trader)
 	}
-	trader, ok := ex.(exchange.Trader)
-	if !ok {
-		return fmt.Errorf("%s does not support trading", bot.Exchange)
-	}
-
-	// Очищаємо старі рівні якщо бот перезапускається
-	_ = s.bots.CancelAllGrids(botID)
-
-	// Розраховуємо рівні сітки
-	levels := s.calcLevels(bot.PriceLow, bot.PriceHigh, bot.Grids)
-	gridSpacing := (bot.PriceHigh - bot.PriceLow) / float64(bot.Grids)
-
-	grids := make([]models.BotGrid, 0, len(levels))
-	for i, price := range levels {
-		side := "buy"
-		if price >= currentPrice {
-			side = "sell"
-		}
-		grids = append(grids, models.BotGrid{
-			BotID:  botID,
-			Level:  i,
-			Price:  price,
-			Side:   side,
-			Status: "pending",
-		})
+	if err := s.bots.CancelAllGrids(botID); err != nil {
+		return fmt.Errorf("reset grid: %w", err)
 	}
 
+	levels := calcLevels(bot.PriceLow, bot.PriceHigh, bot.Grids)
+	grids := initialGrids(botID, levels, currentPrice)
 	if err := s.bots.CreateGrids(grids); err != nil {
 		return fmt.Errorf("create grids: %w", err)
 	}
 
-	// Виставляємо ордери
 	placed := 0
 	for i := range grids {
-		g := &grids[i]
-		// Пропускаємо рівень що співпадає з поточною ціною
-		if math.Abs(g.Price-currentPrice) < gridSpacing*0.01 {
-			continue
+		if s.placeGrid(bot, &grids[i], creds, trader) {
+			placed++
 		}
-
-		result, err := placeTrackedOrder(s.orders, trader, creds, botOrderOf(bot), exchange.PlaceOrderRequest{
-			Symbol:   bot.Symbol,
-			Side:     exchange.OrderSide(g.Side),
-			Type:     exchange.OrderTypeLimit,
-			Category: exchange.OrderCategory(bot.Category),
-			Quantity: bot.QtyPerGrid,
-			Price:    g.Price,
-		})
-		if err != nil {
-			s.logger.Error("bot: place order failed",
-				"bot_id", botID, "level", g.Level, "price", g.Price, "error", err)
-			continue
-		}
-
-		orderID := result.OrderID
-		_ = s.bots.UpdateGrid(g.ID, orderID, "open")
-		g.ExchangeOrderID = &orderID
-		g.Status = "open"
-		placed++
 	}
 
 	s.logger.Info("bot: started", "bot_id", botID, "levels", len(levels), "placed", placed)
-
-	return s.bots.SetStatus(botID, "running", nil)
+	return s.bots.SetStatus(botID, "running", nil) // заодно очищає error_message
 }
 
-// Stop скасовує всі відкриті ордери і зупиняє бота.
+// Stop скасовує всі відкриті ордери і зупиняє бота (також бота в статусі error).
 func (s *BotService) Stop(botID, userID int64) error {
 	bot, err := s.bots.GetByID(botID, userID)
 	if err != nil {
 		return fmt.Errorf("bot not found: %w", err)
 	}
-	if bot.Status != "running" {
+	if bot.Status == "stopped" {
 		return fmt.Errorf("bot is not running")
 	}
 
-	creds, err := GetAccountCreds(s.portfolio, s.enc, userID, bot.CredentialID)
-	if err != nil {
-		// Навіть без credentials — зупиняємо бота в БД
-		s.logger.Warn("bot: stop without credentials", "bot_id", botID, "error", err)
-		_ = s.bots.CancelAllGrids(botID)
-		return s.bots.SetStatus(botID, "stopped", nil)
+	if creds, trader, err := s.botTrader(bot); err != nil {
+		// Навіть без ключів — зупиняємо бота в БД
+		s.logger.Warn("bot: stop without cancelling orders", "bot_id", botID, "error", err)
+	} else {
+		s.cancelOpenOrders(bot, creds, trader)
 	}
 
-	ex, ok := s.exchanges[bot.Exchange]
-	if !ok {
-		_ = s.bots.CancelAllGrids(botID)
-		return s.bots.SetStatus(botID, "stopped", nil)
+	if err := s.bots.CancelAllGrids(botID); err != nil {
+		s.logger.Error("bot: cancel grids in db failed", "bot_id", botID, "error", err)
 	}
-	trader, ok := ex.(exchange.Trader)
-	if !ok {
-		_ = s.bots.CancelAllGrids(botID)
-		return s.bots.SetStatus(botID, "stopped", nil)
-	}
-
-	openGrids, err := s.bots.ListOpenGrids(botID)
-	if err == nil {
-		for _, g := range openGrids {
-			if g.ExchangeOrderID == nil {
-				continue
-			}
-			err := trader.CancelOrder(creds, exchange.CancelOrderRequest{
-				OrderID:  *g.ExchangeOrderID,
-				Symbol:   bot.Symbol,
-				Category: exchange.OrderCategory(bot.Category),
-			})
-			if err != nil {
-				s.logger.Warn("bot: cancel order failed",
-					"bot_id", botID, "order_id", *g.ExchangeOrderID, "error", err)
-				continue
-			}
-			syncTrackedOrder(s.orders, bot.CredentialID, *g.ExchangeOrderID, "cancelled", 0, 0)
-		}
-	}
-
-	_ = s.bots.CancelAllGrids(botID)
 	s.logger.Info("bot: stopped", "bot_id", botID)
 	return s.bots.SetStatus(botID, "stopped", nil)
+}
+
+// cancelOpenOrders скасовує на біржі ордери open-рівнів бота.
+func (s *BotService) cancelOpenOrders(bot *models.Bot, creds exchange.Credentials, trader exchange.Trader) {
+	openGrids, err := s.bots.ListOpenGrids(bot.ID)
+	if err != nil {
+		s.logger.Error("bot: list open grids failed", "bot_id", bot.ID, "error", err)
+		return
+	}
+	for _, g := range openGrids {
+		if g.ExchangeOrderID == nil {
+			continue
+		}
+		err := trader.CancelOrder(creds, exchange.CancelOrderRequest{
+			OrderID:  *g.ExchangeOrderID,
+			Symbol:   bot.Symbol,
+			Category: exchange.OrderCategory(bot.Category),
+		})
+		if err != nil {
+			s.logger.Warn("bot: cancel order failed",
+				"bot_id", bot.ID, "order_id", *g.ExchangeOrderID, "error", err)
+			continue
+		}
+		syncTrackedOrder(s.orders, bot.CredentialID, *g.ExchangeOrderID, "cancelled", 0, 0)
+	}
 }
 
 // CheckBots перевіряє всі запущені боти і оновлює сітку при виконанні ордерів.
 // Викликати кожні 10с через scheduler.
 func (s *BotService) CheckBots(ctx context.Context) {
 	running, err := s.bots.ListRunning()
-	if err != nil || len(running) == 0 {
+	if err != nil {
+		s.logger.Error("bot: list running failed", "error", err)
 		return
 	}
 
@@ -205,32 +195,32 @@ func (s *BotService) CheckBots(ctx context.Context) {
 }
 
 func (s *BotService) checkBot(bot models.Bot) {
-	creds, err := GetAccountCreds(s.portfolio, s.enc, bot.UserID, bot.CredentialID)
+	creds, trader, err := s.botTrader(&bot)
 	if err != nil {
+		if errors.Is(err, errBotSetup) {
+			// Повтор не допоможе — зупиняємо бота з поясненням
+			msg := err.Error()
+			s.logger.Warn("bot: disabled", "bot_id", bot.ID, "error", msg)
+			if err := s.bots.SetStatus(bot.ID, "error", &msg); err != nil {
+				s.logger.Error("bot: set error status failed", "bot_id", bot.ID, "error", err)
+			}
+			return
+		}
+		s.logger.Error("bot: check skipped", "bot_id", bot.ID, "error", err)
 		return
 	}
-	ex, ok := s.exchanges[bot.Exchange]
-	if !ok {
-		return
-	}
-	trader, ok := ex.(exchange.Trader)
-	if !ok {
-		return
-	}
+
+	levels := calcLevels(bot.PriceLow, bot.PriceHigh, bot.Grids)
 
 	openGrids, err := s.bots.ListOpenGrids(bot.ID)
-	if err != nil || len(openGrids) == 0 {
+	if err != nil {
+		s.logger.Error("bot: list open grids failed", "bot_id", bot.ID, "error", err)
 		return
 	}
-
-	// Розраховуємо крок сітки для визначення протилежного рівня
-	gridSpacing := (bot.PriceHigh - bot.PriceLow) / float64(bot.Grids)
-
 	for _, g := range openGrids {
 		if g.ExchangeOrderID == nil {
 			continue
 		}
-
 		live, err := trader.GetOrderStatus(creds, exchange.CancelOrderRequest{
 			OrderID:  *g.ExchangeOrderID,
 			Symbol:   bot.Symbol,
@@ -242,92 +232,211 @@ func (s *BotService) checkBot(bot models.Bot) {
 			continue
 		}
 
-		if live.Status != exchange.OrderStatusFilled {
+		switch live.Status {
+		case exchange.OrderStatusFilled:
+			s.handleFill(&bot, g, live, levels, creds, trader)
+		case exchange.OrderStatusCancelled, exchange.OrderStatusRejected:
+			// Ордер скасовано поза ботом (вручну на біржі) — рівень звільняється
+			s.logger.Warn("bot: grid order cancelled on exchange",
+				"bot_id", bot.ID, "level", g.Level, "order_id", *g.ExchangeOrderID)
+			if err := s.bots.UpdateGrid(g.ID, *g.ExchangeOrderID, "cancelled"); err != nil {
+				s.logger.Error("bot: update grid failed", "grid_id", g.ID, "error", err)
+			}
+			syncTrackedOrder(s.orders, bot.CredentialID, *g.ExchangeOrderID, string(live.Status), live.FilledQty, live.AvgPrice)
+		}
+	}
+
+	s.retryPending(&bot, creds, trader)
+}
+
+// handleFill: рівень виконано → облік прибутку і зустрічний ордер.
+func (s *BotService) handleFill(
+	bot *models.Bot, g models.BotGrid, live exchange.PlacedOrder,
+	levels []float64, creds exchange.Credentials, trader exchange.Trader,
+) {
+	if err := s.bots.UpdateGrid(g.ID, *g.ExchangeOrderID, "filled"); err != nil {
+		// Не оновили БД — наступна перевірка побачить той самий fill ще раз;
+		// зустрічний ордер не ставимо, щоб не задвоїти його.
+		s.logger.Error("bot: mark grid filled failed", "grid_id", g.ID, "error", err)
+		return
+	}
+	syncTrackedOrder(s.orders, bot.CredentialID, *g.ExchangeOrderID, string(live.Status), live.FilledQty, live.AvgPrice)
+
+	fillPrice, qty := live.AvgPrice, live.FilledQty
+	if fillPrice <= 0 {
+		fillPrice = g.Price
+	}
+	if qty <= 0 {
+		qty = bot.QtyPerGrid
+	}
+
+	profit := gridProfit(g, fillPrice, qty)
+	if profit != 0 {
+		if err := s.bots.AddProfit(bot.ID, profit); err != nil {
+			s.logger.Error("bot: add profit failed", "bot_id", bot.ID, "profit", profit, "error", err)
+		}
+	}
+	s.logger.Info("bot: grid filled",
+		"bot_id", bot.ID, "level", g.Level, "side", g.Side, "price", fillPrice, "profit", profit)
+
+	counter, ok := counterGrid(bot, g, fillPrice, levels)
+	if !ok {
+		return // край сітки
+	}
+	busy, err := s.bots.HasActiveGrid(bot.ID, counter.Level)
+	if err != nil {
+		s.logger.Error("bot: check level failed", "bot_id", bot.ID, "level", counter.Level, "error", err)
+		return
+	}
+	if busy {
+		s.logger.Warn("bot: counter level already has an order",
+			"bot_id", bot.ID, "level", counter.Level, "side", counter.Side)
+		return
+	}
+	// Спершу рядок pending — якщо біржа відмовить, retryPending повторить спробу
+	grids := []models.BotGrid{counter}
+	if err := s.bots.CreateGrids(grids); err != nil {
+		s.logger.Error("bot: create counter grid failed", "bot_id", bot.ID, "error", err)
+		return
+	}
+	s.placeGrid(bot, &grids[0], creds, trader)
+}
+
+// retryPending повторює виставлення рівнів, яким не вдалося виставити ордер.
+func (s *BotService) retryPending(bot *models.Bot, creds exchange.Credentials, trader exchange.Trader) {
+	pending, err := s.bots.ListRetryGrids(bot.ID, gridRetryAfterSec)
+	if err != nil {
+		s.logger.Error("bot: list pending grids failed", "bot_id", bot.ID, "error", err)
+		return
+	}
+	for i := range pending {
+		g := &pending[i]
+		if g.Attempts >= gridMaxAttempts {
+			msg := fmt.Sprintf("level %d (%s @ %s) not placed after %d attempts: %s",
+				g.Level, g.Side, trimPrice(g.Price), g.Attempts, deref(g.LastError))
+			s.logger.Warn("bot: grid level given up", "bot_id", bot.ID, "level", g.Level, "error", msg)
+			if err := s.bots.SetGridStatus(g.ID, "cancelled"); err != nil {
+				s.logger.Error("bot: cancel grid failed", "grid_id", g.ID, "error", err)
+			}
+			if err := s.bots.SetErrorMessage(bot.ID, &msg); err != nil {
+				s.logger.Error("bot: set error message failed", "bot_id", bot.ID, "error", err)
+			}
 			continue
 		}
-
-		// Ордер виконано — оновлюємо БД
-		_ = s.bots.UpdateGrid(g.ID, *g.ExchangeOrderID, "filled")
-		syncTrackedOrder(s.orders, bot.CredentialID, *g.ExchangeOrderID, string(live.Status), live.FilledQty, live.AvgPrice)
-
-		// Рахуємо profit від round-trip (одна сторона = половина спреду)
-		profit := gridSpacing * bot.QtyPerGrid
-		_ = s.bots.AddProfit(bot.ID, profit)
-
-		// Виставляємо протилежний ордер на сусідньому рівні
-		s.placeCounterOrder(bot, g, creds, trader, gridSpacing)
-
-		s.logger.Info("bot: grid filled",
-			"bot_id", bot.ID, "level", g.Level,
-			"side", g.Side, "price", g.Price, "profit", profit)
+		s.placeGrid(bot, g, creds, trader)
 	}
 }
 
-// placeCounterOrder виставляє протилежний ордер після виконання grid-ордеру.
-// buy заповнився → sell на рівень вище; sell заповнився → buy на рівень нижче.
-func (s *BotService) placeCounterOrder(
-	bot models.Bot, filled models.BotGrid,
-	creds exchange.Credentials, trader exchange.Trader,
-	gridSpacing float64,
-) {
-	var counterSide string
-	var counterPrice float64
-
-	if filled.Side == "buy" {
-		counterSide = "sell"
-		counterPrice = filled.Price + gridSpacing
-	} else {
-		counterSide = "buy"
-		counterPrice = filled.Price - gridSpacing
-	}
-
-	// Перевіряємо що ціна в межах сітки
-	if counterPrice < bot.PriceLow || counterPrice > bot.PriceHigh {
-		return
-	}
-
-	result, err := placeTrackedOrder(s.orders, trader, creds, botOrderOf(&bot), exchange.PlaceOrderRequest{
+// placeGrid виставляє лімітний ордер рівня. Успіх → open; помилка → рівень
+// лишається pending з лічильником спроб.
+func (s *BotService) placeGrid(bot *models.Bot, g *models.BotGrid, creds exchange.Credentials, trader exchange.Trader) bool {
+	result, err := placeTrackedOrder(s.orders, trader, creds, botOrderOf(bot), exchange.PlaceOrderRequest{
 		Symbol:   bot.Symbol,
-		Side:     exchange.OrderSide(counterSide),
+		Side:     exchange.OrderSide(g.Side),
 		Type:     exchange.OrderTypeLimit,
 		Category: exchange.OrderCategory(bot.Category),
 		Quantity: bot.QtyPerGrid,
-		Price:    counterPrice,
+		Price:    g.Price,
 	})
 	if err != nil {
-		s.logger.Error("bot: place counter order failed",
-			"bot_id", bot.ID, "side", counterSide, "price", counterPrice, "error", err)
-		return
+		s.logger.Error("bot: place grid order failed",
+			"bot_id", bot.ID, "level", g.Level, "side", g.Side, "price", g.Price, "error", err)
+		if err := s.bots.MarkGridAttemptFailed(g.ID, err.Error()); err != nil {
+			s.logger.Error("bot: mark grid attempt failed", "grid_id", g.ID, "error", err)
+		}
+		return false
 	}
-
-	// Рівень вже існує, додаємо новий grid-запис для counter order
-	newGrid := models.BotGrid{
-		BotID:  bot.ID,
-		Level:  filled.Level, // перевикористовуємо рівень
-		Price:  counterPrice,
-		Side:   counterSide,
-		Status: "open",
+	if err := s.bots.UpdateGrid(g.ID, result.OrderID, "open"); err != nil {
+		s.logger.Error("bot: mark grid open failed",
+			"grid_id", g.ID, "order_id", result.OrderID, "error", err)
 	}
-	orderID := result.OrderID
-	newGrid.ExchangeOrderID = &orderID
-	_ = s.bots.CreateGrids([]models.BotGrid{newGrid})
-
-	s.logger.Info("bot: counter order placed",
-		"bot_id", bot.ID, "side", counterSide, "price", counterPrice, "order_id", result.OrderID)
+	g.ExchangeOrderID = &result.OrderID
+	g.Status = "open"
+	s.logger.Info("bot: grid order placed",
+		"bot_id", bot.ID, "level", g.Level, "side", g.Side, "price", g.Price, "order_id", result.OrderID)
+	return true
 }
 
-// calcLevels рівномірно розподіляє N+1 цінових рівнів між low і high.
-func (s *BotService) calcLevels(low, high float64, grids int) []float64 {
+// ---- чисті функції сітки ----
+
+// calcLevels рівномірно розподіляє grids+1 цінових рівнів між low і high.
+func calcLevels(low, high float64, grids int) []float64 {
 	levels := make([]float64, grids+1)
 	step := (high - low) / float64(grids)
 	for i := range levels {
-		// Округлення до 8 знаків після коми
 		levels[i] = math.Round((low+float64(i)*step)*1e8) / 1e8
 	}
 	return levels
 }
 
+// initialGrids — стартова сітка: buy нижче ціни, sell вище, найближчий до
+// ціни рівень порожній (туди піде перший зустрічний ордер).
+func initialGrids(botID int64, levels []float64, currentPrice float64) []models.BotGrid {
+	skip := nearestLevel(levels, currentPrice)
+	grids := make([]models.BotGrid, 0, len(levels)-1)
+	for i, price := range levels {
+		if i == skip {
+			continue
+		}
+		side := "buy"
+		if price > currentPrice {
+			side = "sell"
+		}
+		grids = append(grids, models.BotGrid{BotID: botID, Level: i, Price: price, Side: side, Status: "pending"})
+	}
+	return grids
+}
+
+func nearestLevel(levels []float64, price float64) int {
+	best := 0
+	for i, l := range levels {
+		if math.Abs(l-price) < math.Abs(levels[best]-price) {
+			best = i
+		}
+	}
+	return best
+}
+
+// counterGrid — зустрічний рівень після виконання g: buy на L → sell на L+1
+// (з entry_price = ціна купівлі), sell на L → buy на L-1. Рівень визначається
+// за ціною, а не за збереженим level (рядки старої версії мали level
+// виконаного рівня). false — край сітки.
+func counterGrid(bot *models.Bot, g models.BotGrid, fillPrice float64, levels []float64) (models.BotGrid, bool) {
+	level := nearestLevel(levels, g.Price)
+	c := models.BotGrid{BotID: bot.ID, Status: "pending"}
+	if g.Side == "buy" {
+		c.Level, c.Side = level+1, "sell"
+		entry := fillPrice
+		c.EntryPrice = &entry
+	} else {
+		c.Level, c.Side = level-1, "buy"
+	}
+	if c.Level < 0 || c.Level >= len(levels) {
+		return models.BotGrid{}, false
+	}
+	c.Price = levels[c.Level]
+	return c, true
+}
+
+// gridProfit — реалізований прибуток виконаного рівня: лише sell, виставлений
+// після купівлі ботом. buy і стартові sell (без entry_price) прибутку не дають.
+func gridProfit(g models.BotGrid, fillPrice, qty float64) float64 {
+	if g.Side != "sell" || g.EntryPrice == nil {
+		return 0
+	}
+	return math.Round((fillPrice-*g.EntryPrice)*qty*1e8) / 1e8
+}
+
 // botOrderOf — прив'язка ордерів grid-бота в orders.
 func botOrderOf(bot *models.Bot) botOrder {
 	return botOrder{BotID: bot.ID, CredentialID: bot.CredentialID, MarketID: bot.MarketID}
+}
+
+func trimPrice(v float64) string { return fmt.Sprintf("%g", v) }
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
