@@ -51,17 +51,15 @@ func (h *BotHandler) Create(c *fiber.Ctx) error {
 
 	var req createBotRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
+		return fail(c, fiber.StatusBadRequest, "invalid body")
 	}
 	if err := validator.Validate(&req); err != nil {
-		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusUnprocessableEntity, err.Error())
 	}
 	// markets.symbol і біржові адаптери працюють з базовим тікером: "BTCUSDT" → "BTC"
 	req.Symbol = exchange.BaseSymbol(req.Symbol)
 	if req.PriceLow >= req.PriceHigh {
-		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{
-			"error": "price_low must be less than price_high",
-		})
+		return fail(c, fiber.StatusUnprocessableEntity, "price_low must be less than price_high")
 	}
 
 	credID, err := h.bots.ResolveCredential(userID, req.Exchange, req.CredentialID)
@@ -81,7 +79,7 @@ func (h *BotHandler) Create(c *fiber.Ctx) error {
 		QtyPerGrid:   req.QtyPerGrid,
 	}
 	if err := h.bots.Create(b); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "db error"})
+		return fail(c, fiber.StatusInternalServerError, "db error")
 	}
 	return c.Status(fiber.StatusCreated).JSON(b)
 }
@@ -91,7 +89,7 @@ func (h *BotHandler) List(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	bots, err := h.bots.ListByUser(userID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(bots)
 }
@@ -101,12 +99,12 @@ func (h *BotHandler) Get(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 
 	bot, err := h.bots.GetByID(int64(id), userID)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not found"})
+		return fail(c, fiber.StatusNotFound, "not found")
 	}
 
 	grids, _ := h.bots.ListAllGrids(bot.ID)
@@ -118,25 +116,23 @@ func (h *BotHandler) Start(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 
 	bot, err := h.bots.GetByID(int64(id), userID)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not found"})
+		return fail(c, fiber.StatusNotFound, "not found")
 	}
 
 	// Отримуємо поточну ціну для визначення сторони ордерів
 	// Ціна біржі самого бота (fallback — пріоритет бірж)
 	currentPrice := h.prices.LivePriceFor(bot.Exchange, bot.Symbol)
 	if currentPrice <= 0 {
-		return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{
-			"error": "cannot get current price for " + bot.Symbol,
-		})
+		return fail(c, fiber.StatusBadGateway, "cannot get current price for "+bot.Symbol)
 	}
 
 	if err := h.botService.Start(int64(id), userID, currentPrice); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusBadRequest, err.Error())
 	}
 	return c.JSON(fiber.Map{"status": "running", "id": id, "current_price": currentPrice})
 }
@@ -146,11 +142,11 @@ func (h *BotHandler) Stop(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 
 	if err := h.botService.Stop(int64(id), userID); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusBadRequest, err.Error())
 	}
 	return c.JSON(fiber.Map{"status": "stopped", "id": id})
 }
@@ -160,17 +156,15 @@ func (h *BotHandler) Delete(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 
 	bot, err := h.bots.GetByID(int64(id), userID)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not found"})
+		return fail(c, fiber.StatusNotFound, "not found")
 	}
 	if bot.Status == "running" {
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
-			"error": "stop the bot before deleting",
-		})
+		return fail(c, fiber.StatusConflict, "stop the bot before deleting")
 	}
 
 	// Каскадне видалення через SQL (або просто позначаємо deleted)
@@ -184,10 +178,10 @@ func (h *BotHandler) Delete(c *fiber.Ctx) error {
 func credentialError(c *fiber.Ctx, err error) error {
 	switch {
 	case errors.Is(err, models.ErrCredentialAmbiguous):
-		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, models.ErrCredentialNotFound):
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusBadRequest, err.Error())
 	default:
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "db error"})
+		return fail(c, fiber.StatusInternalServerError, "db error")
 	}
 }

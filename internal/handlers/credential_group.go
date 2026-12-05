@@ -27,20 +27,20 @@ func (h *CredentialGroupHandler) Create(c *fiber.Ctx) error {
 
 	var req createGroupRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
+		return fail(c, fiber.StatusBadRequest, "invalid body")
 	}
 	if err := validator.Validate(&req); err != nil {
-		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusUnprocessableEntity, err.Error())
 	}
 
 	g := &models.CredentialGroup{UserID: userID, Name: req.Name}
 	if err := h.groups.Create(g); err != nil {
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "group name already exists"})
+		return fail(c, fiber.StatusConflict, "group name already exists")
 	}
 
 	if len(req.MemberIDs) > 0 {
 		if err := h.groups.SetMembers(g.ID, req.MemberIDs); err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return fail(c, fiber.StatusInternalServerError, err.Error())
 		}
 	}
 
@@ -56,7 +56,7 @@ func (h *CredentialGroupHandler) List(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	groups, err := h.groups.ListByUser(userID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(groups)
 }
@@ -66,10 +66,10 @@ func (h *CredentialGroupHandler) Delete(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 	if err := h.groups.Delete(int64(id), userID); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(fiber.Map{"status": "ok"})
 }
@@ -82,16 +82,16 @@ type updateMembersRequest struct {
 func (h *CredentialGroupHandler) SetMembers(c *fiber.Ctx) error {
 	id, err := c.ParamsInt("id")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 
 	var req updateMembersRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
+		return fail(c, fiber.StatusBadRequest, "invalid body")
 	}
 
 	if err := h.groups.SetMembers(int64(id), req.MemberIDs); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(fiber.Map{"status": "ok"})
 }

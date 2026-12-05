@@ -37,7 +37,7 @@ func (h *AnalyticsHandler) Summary(c *fiber.Ctx) error {
 	to := c.Query("to")
 	summary, err := h.analytics.GetTradeSummary(userID, days, exchange, from, to)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(summary)
 }
@@ -51,7 +51,7 @@ func (h *AnalyticsHandler) Coins(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	coins, err := h.analytics.GetCoinPerformance(userID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(coins)
 }
@@ -78,7 +78,7 @@ func (h *AnalyticsHandler) Snapshots(c *fiber.Ctx) error {
 		from, errF := time.Parse(time.RFC3339, fromStr)
 		to, errT := time.Parse(time.RFC3339, toStr)
 		if errF != nil || errT != nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid from/to format, use RFC3339"})
+			return fail(c, fiber.StatusBadRequest, "invalid from/to format, use RFC3339")
 		}
 		snaps, err = h.snapshots.ListByUserRange(userID, from, to)
 	case hours > 0:
@@ -94,7 +94,7 @@ func (h *AnalyticsHandler) Snapshots(c *fiber.Ctx) error {
 	}
 
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(snaps)
 }
@@ -123,7 +123,7 @@ func (h *AnalyticsHandler) Chart(c *fiber.Ctx) error {
 		from, errF := time.Parse(time.RFC3339, fromStr)
 		to, errT := time.Parse(time.RFC3339, toStr)
 		if errF != nil || errT != nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid from/to, use RFC3339"})
+			return fail(c, fiber.StatusBadRequest, "invalid from/to, use RFC3339")
 		}
 		if exchange == "all" || exchange == "" {
 			points, err = h.snapshots.ChartAllRange(userID, from, to)
@@ -139,7 +139,7 @@ func (h *AnalyticsHandler) Chart(c *fiber.Ctx) error {
 	}
 
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(points)
 }
@@ -148,7 +148,7 @@ func (h *AnalyticsHandler) Chart(c *fiber.Ctx) error {
 func (h *AnalyticsHandler) TakeSnapshot(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	if err := h.analytics.TakeSnapshotForUser(userID); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(fiber.Map{"status": "ok"})
 }

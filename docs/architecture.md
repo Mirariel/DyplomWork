@@ -249,7 +249,10 @@ DyplomWork/
 │   │   ├── snapshot.go         — PortfolioSnapshot, ChartPoint + SnapshotRepository
 │   │   └── *_test.go           — інтеграційні тести (потрібна MySQL)
 │   │
+│   ├── app/                    — спільний запуск сервісів: конфіг, логер, БД, Redis, Fiber, shutdown
+│   │
 │   ├── handlers/               — HTTP handlers
+│   │   ├── respond.go          — fail(c, status, msg): відповідь {"error": msg}
 │   │   ├── auth.go             — Register / Login / Logout / Me / UpdateProfile / ChangePassword
 │   │   ├── portfolio.go        — портфель, історія, ключі, коментарі, ціна активу
 │   │   ├── sync.go             — full / positions / history / prices

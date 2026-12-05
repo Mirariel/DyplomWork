@@ -29,17 +29,17 @@ func (h *PortfolioHandler) GetPortfolio(c *fiber.Ctx) error {
 
 	assets, err := h.repo.GetUserAssets(userID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 
 	positions, err := h.repo.GetOpenPositions(userID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 
 	history, err := h.repo.GetHistory(userID, 50, 0)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 
 	totalValue := 0.0
@@ -66,11 +66,11 @@ func (h *PortfolioHandler) GetHistory(c *fiber.Ctx) error {
 
 	history, err := h.repo.GetHistoryFiltered(userID, limit, offset, from, to, exchanges)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	total, err := h.repo.GetHistoryFilteredCount(userID, from, to, exchanges)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(fiber.Map{
 		"data":   history,
@@ -85,7 +85,7 @@ func (h *PortfolioHandler) GetCredentials(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	creds, err := h.repo.GetCredentials(userID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(creds)
 }
@@ -104,19 +104,19 @@ func (h *PortfolioHandler) AddCredential(c *fiber.Ctx) error {
 
 	var body addCredentialRequest
 	if err := c.BodyParser(&body); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
+		return fail(c, fiber.StatusBadRequest, "invalid body")
 	}
 	if err := validator.Validate(&body); err != nil {
-		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusUnprocessableEntity, err.Error())
 	}
 
 	encKey, err := h.encryption.Encrypt(body.APIKey)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "encryption failed"})
+		return fail(c, fiber.StatusInternalServerError, "encryption failed")
 	}
 	encSecret, err := h.encryption.Encrypt(body.APISecret)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "encryption failed"})
+		return fail(c, fiber.StatusInternalServerError, "encryption failed")
 	}
 
 	// Зберігаємо лише перші 8 символів ключа як hint (безпечно показувати в UI)
@@ -138,14 +138,14 @@ func (h *PortfolioHandler) AddCredential(c *fiber.Ctx) error {
 	if body.Passphrase != "" {
 		encPass, err := h.encryption.Encrypt(body.Passphrase)
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "encryption failed"})
+			return fail(c, fiber.StatusInternalServerError, "encryption failed")
 		}
 		cred.PassphraseEncrypted = &encPass
 		cred.HasPassphrase = true
 	}
 
 	if err := h.repo.UpsertCredential(cred); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 
 	// Auto-discovery: асинхронно синкуємо ф'ючерсні позиції для нового ключа
@@ -166,11 +166,11 @@ func (h *PortfolioHandler) DeleteCredential(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 
 	if err := h.repo.DeleteCredential(int64(id), userID); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(fiber.Map{"status": "ok"})
 }
@@ -180,18 +180,18 @@ func (h *PortfolioHandler) UpdatePositionComment(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 
 	var body struct {
 		Comment *string `json:"comment"`
 	}
 	if err := c.BodyParser(&body); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
+		return fail(c, fiber.StatusBadRequest, "invalid body")
 	}
 
 	if err := h.repo.UpdatePositionComment(int64(id), userID, body.Comment); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(fiber.Map{"status": "ok"})
 }
@@ -201,18 +201,18 @@ func (h *PortfolioHandler) UpdateHistoryComment(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 
 	var body struct {
 		Comment *string `json:"comment"`
 	}
 	if err := c.BodyParser(&body); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
+		return fail(c, fiber.StatusBadRequest, "invalid body")
 	}
 
 	if err := h.repo.UpdateHistoryComment(int64(id), userID, body.Comment); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(fiber.Map{"status": "ok"})
 }
@@ -222,7 +222,7 @@ func (h *PortfolioHandler) UpdateAssetPrice(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 
 	var body struct {
@@ -230,11 +230,11 @@ func (h *PortfolioHandler) UpdateAssetPrice(c *fiber.Ctx) error {
 		ManuallySet bool    `json:"manually_set"`
 	}
 	if err := c.BodyParser(&body); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
+		return fail(c, fiber.StatusBadRequest, "invalid body")
 	}
 
 	if err := h.repo.UpdateAssetPrice(int64(id), userID, body.AvgBuyPrice, body.ManuallySet); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(fiber.Map{"status": "ok"})
 }

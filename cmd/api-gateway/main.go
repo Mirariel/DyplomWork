@@ -13,29 +13,18 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"log/slog"
 	"net/http"
-	"os"
-	"os/signal"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
-	"github.com/gofiber/adaptor/v2"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
 	"github.com/gofiber/fiber/v2/middleware/limiter"
-	"github.com/gofiber/fiber/v2/middleware/recover"
 	fiberws "github.com/gofiber/websocket/v2"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
-	goredis "github.com/redis/go-redis/v9"
 
-	"github.com/okochadmytro/tradetracker/internal/cache"
-	"github.com/okochadmytro/tradetracker/internal/config"
-	"github.com/okochadmytro/tradetracker/internal/database"
+	"github.com/okochadmytro/tradetracker/internal/app"
 	"github.com/okochadmytro/tradetracker/internal/handlers"
-	"github.com/okochadmytro/tradetracker/internal/metrics"
 	"github.com/okochadmytro/tradetracker/internal/middleware"
 	"github.com/okochadmytro/tradetracker/internal/models"
 	natspkg "github.com/okochadmytro/tradetracker/internal/nats"
@@ -44,49 +33,24 @@ import (
 )
 
 func main() {
-	cfg := config.Load()
-
-	var logHandler slog.Handler
-	if cfg.AppDebug {
-		logHandler = slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug})
-	} else {
-		logHandler = slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
-	}
-	logger := slog.New(logHandler)
+	svc := app.New("api-gateway", "")
+	cfg, logger := svc.Cfg, svc.Logger
 
 	// JWT_SECRET-заглушка: у debug лише попередження, інакше сервер не стартує
 	if err := cfg.CheckJWTSecret(); err != nil {
 		if !cfg.AppDebug {
-			logger.Error("insecure configuration", "error", err)
-			os.Exit(1)
+			svc.Fatal("insecure configuration", err)
 		}
 		logger.Warn("insecure configuration (allowed because APP_DEBUG=true)", "error", err)
 	}
 
-	db, err := database.Connect(cfg)
-	if err != nil {
-		logger.Error("DB connection failed", "error", err)
-		os.Exit(1)
-	}
+	db := svc.ConnectDB()
 	defer db.Close()
-
-	enc, err := services.NewEncryptionService(cfg.EncryptionKey)
-	if err != nil {
-		logger.Error("Encryption init failed", "error", err)
-		os.Exit(1)
-	}
+	enc := svc.Encryption()
 
 	// Price cache (Redis) — shared with market-data which writes to it.
-	var redisClient *goredis.Client
-	var priceStore cache.PriceStorer
-	if cfg.RedisURL != "" {
-		redisClient = goredis.NewClient(&goredis.Options{Addr: cfg.RedisURL})
-		priceStore = cache.NewRedisPriceStore(redisClient)
-		logger.Info("price cache: Redis", "url", cfg.RedisURL)
-	} else {
-		priceStore = cache.NewMemoryPriceStore()
-		logger.Info("price cache: in-memory")
-	}
+	redisClient := svc.Redis()
+	priceStore := svc.PriceStore(redisClient)
 
 	userRepo := models.NewUserRepository(db)
 	priceService := services.NewPriceService(db, priceStore, logger)
@@ -105,8 +69,7 @@ func main() {
 	// ── NATS — heartbeat active users + listen for portfolio.synced ───────────
 	bus, err := natspkg.Connect(cfg.NatsURL, logger)
 	if err != nil {
-		logger.Error("NATS connection failed", "error", err)
-		os.Exit(1)
+		svc.Fatal("NATS connection failed", err)
 	}
 	defer bus.Close()
 
@@ -190,20 +153,9 @@ func main() {
 	anProxy := makeProxy(cfg.AnalyticsURL)
 
 	// ── Fiber app ─────────────────────────────────────────────────────────────
-	app := fiber.New(fiber.Config{
-		ErrorHandler: func(c *fiber.Ctx, err error) error {
-			code := fiber.StatusInternalServerError
-			if e, ok := err.(*fiber.Error); ok {
-				code = e.Code
-			}
-			return c.Status(code).JSON(fiber.Map{"error": err.Error()})
-		},
-	})
-
-	app.Use(recover.New())
-	app.Use(metrics.Middleware())
-	app.Use(cors.New(cors.Config{
-		AllowOrigins:     "http://localhost:3000,http://localhost:5173",
+	srv := svc.NewFiber()
+	srv.Use(cors.New(cors.Config{
+		AllowOrigins:     cfg.CORSOrigins,
 		AllowHeaders:     "Origin, Content-Type, Accept, Authorization",
 		AllowMethods:     "GET,POST,PUT,PATCH,DELETE,OPTIONS",
 		AllowCredentials: true,
@@ -221,13 +173,13 @@ func main() {
 	})
 
 	// ── Public auth routes ────────────────────────────────────────────────────
-	auth := app.Group("/api/auth")
+	auth := srv.Group("/api/auth")
 	auth.Post("/register", authLimiter, authHandler.Register)
 	auth.Post("/login", authLimiter, authHandler.Login)
 	auth.Post("/logout", authHandler.Logout)
 
 	// ── Protected routes ──────────────────────────────────────────────────────
-	api := app.Group("/api", middleware.JWTAuth(cfg.JWTSecret))
+	api := srv.Group("/api", middleware.JWTAuth(cfg.JWTSecret))
 
 	// Direct: auth & profile
 	api.Get("/auth/me", authHandler.Me)
@@ -255,35 +207,13 @@ func main() {
 	api.All("/ai/*", anProxy)
 
 	// ── WebSocket ─────────────────────────────────────────────────────────────
-	app.Use("/ws", func(c *fiber.Ctx) error {
+	srv.Use("/ws", func(c *fiber.Ctx) error {
 		if fiberws.IsWebSocketUpgrade(c) {
 			return c.Next()
 		}
 		return fiber.ErrUpgradeRequired
 	})
-	app.Get("/ws", ws.Handler(hub, cfg.JWTSecret, logger))
+	srv.Get("/ws", ws.Handler(hub, cfg.JWTSecret, logger))
 
-	// ── Infra endpoints ───────────────────────────────────────────────────────
-	app.Get("/health", func(c *fiber.Ctx) error {
-		return c.JSON(fiber.Map{"status": "ok", "service": "api-gateway"})
-	})
-	app.Get("/metrics", adaptor.HTTPHandler(promhttp.Handler()))
-
-	// ── Graceful shutdown ─────────────────────────────────────────────────────
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
-
-	go func() {
-		logger.Info("api-gateway starting", "port", cfg.AppPort)
-		if err := app.Listen(":" + cfg.AppPort); err != nil {
-			logger.Error("server error", "error", err)
-		}
-	}()
-
-	<-quit
-	logger.Info("api-gateway shutting down")
-	cancel()
-	if err := app.ShutdownWithTimeout(5 * time.Second); err != nil {
-		logger.Error("shutdown error", "error", err)
-	}
+	svc.Run(srv, cancel)
 }

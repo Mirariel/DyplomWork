@@ -18,13 +18,13 @@ func NewSpotTradesHandler(repo *models.TradeRepository) *SpotTradesHandler {
 func (h *SpotTradesHandler) GetTrades(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	if userID == 0 {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+		return fail(c, fiber.StatusUnauthorized, "unauthorized")
 	}
 	exFilter := c.Query("exchange", "")
 
 	trades, err := h.repo.GetSpotByUser(userID, exFilter)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	if trades == nil {
 		trades = []models.SpotTradeView{}

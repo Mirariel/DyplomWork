@@ -46,34 +46,28 @@ func (h *SmartOrderHandler) Create(c *fiber.Ctx) error {
 
 	var req createSmartOrderRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
+		return fail(c, fiber.StatusBadRequest, "invalid body")
 	}
 	if err := validator.Validate(&req); err != nil {
-		return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusUnprocessableEntity, err.Error())
 	}
 
 	// Валідація специфічна для типу
 	switch req.Type {
 	case "stop_loss", "take_profit":
 		if req.TriggerPrice <= 0 {
-			return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{
-				"error": "trigger_price is required for " + req.Type,
-			})
+			return fail(c, fiber.StatusUnprocessableEntity, "trigger_price is required for "+req.Type)
 		}
 	case "trailing_stop":
 		if req.CallbackRate <= 0 || req.CallbackRate > 50 {
-			return c.Status(fiber.StatusUnprocessableEntity).JSON(fiber.Map{
-				"error": "callback_rate must be between 0.01 and 50 (percent)",
-			})
+			return fail(c, fiber.StatusUnprocessableEntity, "callback_rate must be between 0.01 and 50 (percent)")
 		}
 	}
 
 	// Знаходимо credentials за ID щоб визначити біржу
 	cred, err := h.portfolio.GetCredentialByID(req.CredentialID, userID)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "credentials not found or inactive",
-		})
+		return fail(c, fiber.StatusBadRequest, "credentials not found or inactive")
 	}
 
 	leverage := req.Leverage
@@ -96,7 +90,7 @@ func (h *SmartOrderHandler) Create(c *fiber.Ctx) error {
 		CallbackRate: req.CallbackRate,
 	}
 	if err := h.smartOrders.Create(o); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "db error"})
+		return fail(c, fiber.StatusInternalServerError, "db error")
 	}
 	return c.Status(fiber.StatusCreated).JSON(o)
 }
@@ -106,7 +100,7 @@ func (h *SmartOrderHandler) List(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	orders, err := h.smartOrders.ListByUser(userID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(orders)
 }
@@ -116,11 +110,11 @@ func (h *SmartOrderHandler) Get(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 	o, err := h.smartOrders.GetByID(int64(id), userID)
 	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not found"})
+		return fail(c, fiber.StatusNotFound, "not found")
 	}
 	return c.JSON(o)
 }
@@ -130,10 +124,10 @@ func (h *SmartOrderHandler) Cancel(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid id"})
+		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 	if err := h.smartOrders.Cancel(int64(id), userID); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(fiber.Map{"status": "cancelled", "id": id})
 }

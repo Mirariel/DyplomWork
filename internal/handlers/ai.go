@@ -35,9 +35,7 @@ type aiMessage struct {
 // POST /api/ai/ask
 func (h *AIHandler) Ask(c *fiber.Ctx) error {
 	if h.anthropicKey == "" {
-		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
-			"error": "AI advisor not configured (ANTHROPIC_API_KEY missing)",
-		})
+		return fail(c, fiber.StatusServiceUnavailable, "AI advisor not configured (ANTHROPIC_API_KEY missing)")
 	}
 
 	userID := middleware.GetUserID(c)
@@ -47,13 +45,13 @@ func (h *AIHandler) Ask(c *fiber.Ctx) error {
 		History []aiMessage `json:"history"`
 	}
 	if err := c.BodyParser(&body); err != nil || body.Message == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "message required"})
+		return fail(c, fiber.StatusBadRequest, "message required")
 	}
 
 	// Без статистики порадник давав би поради з нулів, тож помилку БД не ковтаємо.
 	ctx, err := h.buildContext(userID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	systemPrompt := h.buildSystemPrompt(ctx)
 
@@ -67,7 +65,7 @@ func (h *AIHandler) Ask(c *fiber.Ctx) error {
 
 	resp, err := h.callClaude(systemPrompt, messages)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 
 	return c.JSON(fiber.Map{"reply": resp})

@@ -23,7 +23,7 @@ func (h *SyncHandler) FullSync(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 
 	if err := h.sync.SyncUser(userID); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 
 	// Знімаємо snapshot одразу після синку — щоб графік Portfolio Value оновився
@@ -39,12 +39,12 @@ func (h *SyncHandler) SyncPositions(c *fiber.Ctx) error {
 	userID := middleware.GetUserID(c)
 
 	if err := h.sync.SyncPositions(userID); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 
 	positions, err := h.portfolio.GetOpenPositions(userID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(fiber.Map{"status": "ok", "positions": positions})
 }
@@ -55,12 +55,12 @@ func (h *SyncHandler) SyncHistory(c *fiber.Ctx) error {
 	days := c.QueryInt("days", 7)
 
 	if err := h.sync.SyncRecentHistory(userID, days); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 
 	history, err := h.portfolio.GetHistory(userID, 50, 0)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(fiber.Map{"status": "ok", "history": history})
 }
@@ -71,7 +71,7 @@ func (h *SyncHandler) UpdatePrices(c *fiber.Ctx) error {
 
 	assets, err := h.portfolio.GetUserAssets(userID)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 
 	symbols := make([]string, 0, len(assets))
@@ -84,7 +84,7 @@ func (h *SyncHandler) UpdatePrices(c *fiber.Ctx) error {
 	}
 
 	if err := h.prices.UpdatePrices(symbols); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 
 	return h.portfolioResponse(c, userID)
