@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -132,14 +133,14 @@ func (h *DCAHandler) Delete(c *fiber.Ctx) error {
 	if err != nil {
 		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
-	bot, err := h.dcaBots.GetByID(int64(id), userID)
-	if err != nil {
+	if _, err := h.dcaBots.GetByID(int64(id), userID); err != nil {
 		return fail(c, fiber.StatusNotFound, "not found")
 	}
-	if bot.Status == "running" {
-		return fail(c, fiber.StatusConflict, "stop the bot before deleting")
+	if err := h.dcaBots.Delete(int64(id)); err != nil {
+		if errors.Is(err, models.ErrBotRunning) {
+			return fail(c, fiber.StatusConflict, err.Error())
+		}
+		return fail(c, fiber.StatusInternalServerError, "failed to delete bot")
 	}
-	errMsg := "deleted"
-	_ = h.dcaBots.SetStatus(int64(id), "stopped", &errMsg)
 	return c.JSON(fiber.Map{"status": "deleted", "id": id})
 }

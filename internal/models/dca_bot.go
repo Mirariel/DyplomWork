@@ -43,7 +43,8 @@ const dcaBotSelect = `
 	FROM bots b
 	JOIN dca_bot_configs d ON d.bot_id = b.id
 	JOIN api_credentials c ON c.id = b.credential_id
-	JOIN markets m         ON m.id = b.market_id`
+	JOIN markets m         ON m.id = b.market_id
+	WHERE b.deleted_at IS NULL`
 
 // DCABotRepository — DB-операції для DCA ботів.
 type DCABotRepository struct {
@@ -95,7 +96,7 @@ func (r *DCABotRepository) Create(b *DCABot) error {
 // GetByID повертає DCA бота що належить user.
 func (r *DCABotRepository) GetByID(id, userID int64) (*DCABot, error) {
 	var b DCABot
-	err := r.db.Get(&b, dcaBotSelect+" WHERE b.id = ? AND c.user_id = ?", id, userID)
+	err := r.db.Get(&b, dcaBotSelect+" AND b.id = ? AND c.user_id = ?", id, userID)
 	return &b, err
 }
 
@@ -103,7 +104,7 @@ func (r *DCABotRepository) GetByID(id, userID int64) (*DCABot, error) {
 func (r *DCABotRepository) ListByUser(userID int64) ([]DCABot, error) {
 	bots := make([]DCABot, 0)
 	err := r.db.Select(&bots,
-		dcaBotSelect+" WHERE c.user_id = ? ORDER BY b.created_at DESC", userID)
+		dcaBotSelect+" AND c.user_id = ? ORDER BY b.created_at DESC", userID)
 	return bots, err
 }
 
@@ -111,7 +112,7 @@ func (r *DCABotRepository) ListByUser(userID int64) ([]DCABot, error) {
 func (r *DCABotRepository) ListDue() ([]DCABot, error) {
 	var bots []DCABot
 	err := r.db.Select(&bots,
-		dcaBotSelect+" WHERE b.status = 'running' AND d.next_buy_at <= NOW()")
+		dcaBotSelect+" AND b.status = 'running' AND d.next_buy_at <= NOW()")
 	return bots, err
 }
 
@@ -152,3 +153,6 @@ func (r *DCABotRepository) RecordBuy(id int64, qty, amountUSD float64, nextBuyAt
 func (r *DCABotRepository) ResolveCredential(userID int64, exchange string, requested int64) (int64, error) {
 	return ResolveCredentialID(r.db, userID, exchange, requested)
 }
+
+// Delete позначає DCA-бота видаленим (див. BotRepository.Delete).
+func (r *DCABotRepository) Delete(id int64) error { return deleteBot(r.db, id) }
