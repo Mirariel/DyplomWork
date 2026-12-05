@@ -4,11 +4,6 @@ import { queryClient } from './main'
 
 // ─── WS Message types ─────────────────────────────────────────────────────────
 
-interface WsAuthMessage {
-  type: 'auth'
-  token: string
-}
-
 interface WsUpdateMessage {
   type: 'update'
   positions: LivePosition[]
@@ -47,7 +42,6 @@ export function useWebSocket(): WsState {
   const connect = useCallback(() => {
     if (unmounted.current) return
 
-    const token = localStorage.getItem('tt_token') ?? ''
     const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws'
     const host = window.location.host
     const ws = new WebSocket(`${protocol}://${host}/ws`)
@@ -55,8 +49,7 @@ export function useWebSocket(): WsState {
 
     ws.onopen = () => {
       setConnected(true)
-      const authMsg: WsAuthMessage = { type: 'auth', token }
-      ws.send(JSON.stringify(authMsg))
+      // Авторизація — httpOnly cookie, яку браузер надсилає з upgrade-запитом
     }
 
     ws.onmessage = (event: MessageEvent<string>) => {

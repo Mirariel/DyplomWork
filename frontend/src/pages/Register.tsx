@@ -26,7 +26,7 @@ export default function Register() {
     try {
       await register(username, email, password)
       // Після реєстрації одразу логінимось через AuthContext —
-      // це встановлює user і token без page reload
+      // це встановлює user без page reload
       await login(email, password)
     } catch (err: unknown) {
       if (
