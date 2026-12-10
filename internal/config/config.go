@@ -48,6 +48,9 @@ type Config struct {
 	// Sync intervals — market-data scheduler.
 	SyncLiveInterval time.Duration // lightweight sync for active WS users (positions+balances)
 	SyncDeepInterval time.Duration // full sync for all users (history+spot trades)
+
+	// PriceStreams — WebSocket-потоки цін бірж у market-data (PRICE_STREAMS, за замовчуванням увімкнено).
+	PriceStreams bool
 }
 
 func Load() *Config {
@@ -83,6 +86,8 @@ func Load() *Config {
 
 		SyncLiveInterval: getEnvDuration("SYNC_LIVE_INTERVAL", 20*time.Second),
 		SyncDeepInterval: getEnvDuration("SYNC_DEEP_INTERVAL", 15*time.Minute),
+
+		PriceStreams: getEnvBool("PRICE_STREAMS", true),
 	}
 }
 
