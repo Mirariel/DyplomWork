@@ -24,6 +24,9 @@ type Config struct {
 
 	EncryptionKey string
 	AnthropicKey  string
+	// CoinGeckoKey — demo-ключ CoinGecko (COINGECKO_API_KEY), необов'язковий:
+	// без нього довідник токенів для арбітражу оновлюється повільніше.
+	CoinGeckoKey string
 
 	// RedisURL — необов'язковий. Якщо порожній — використовується in-memory cache.
 	// Формат: "localhost:6379" або "redis://:password@host:6379/0"
@@ -71,6 +74,7 @@ func Load() *Config {
 
 		EncryptionKey: getEnv("APP_KEY", ""),
 		AnthropicKey:  getEnv("ANTHROPIC_API_KEY", ""),
+		CoinGeckoKey:  getEnv("COINGECKO_API_KEY", ""),
 		RedisURL:      getEnv("REDIS_URL", ""),
 
 		TelegramToken:  getEnv("TELEGRAM_BOT_TOKEN", ""),

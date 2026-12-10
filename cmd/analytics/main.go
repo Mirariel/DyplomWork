@@ -31,7 +31,10 @@ func main() {
 	priceService := services.NewPriceService(db, svc.PriceStore(redisClient), logger)
 
 	snapshotRepo := models.NewSnapshotRepository(db)
-	analyticsService := services.NewAnalyticsService(db, snapshotRepo, priceService, logger)
+	tokenIDRepo := models.NewTokenIdentityRepository(db)
+	tokenIDs := services.NewTokenIdentityService(tokenIDRepo, cfg.CoinGeckoKey, logger)
+	analyticsService := services.NewAnalyticsService(db, snapshotRepo, priceService, logger).
+		WithTokenIdentities(tokenIDRepo)
 	analyticsHandler := handlers.NewAnalyticsHandler(analyticsService, snapshotRepo)
 	aiHandler := handlers.NewAIHandler(db, cfg.AnthropicKey)
 
@@ -40,19 +43,37 @@ func main() {
 	// Це єдиний планувальник знімків: trading їх не пише.
 	// При першому запуску — одразу, без очікування першого тіку.
 	ctx, cancel := context.WithCancel(context.Background())
-	sched := scheduler.New(logger).WithLocker(svc.Locker(redisClient), "analytics")
-	sched.Register(scheduler.Job{
-		Name:      "snapshots",
-		Interval:  1 * time.Minute,
-		Exclusive: true,
-		Fn: func(c context.Context) {
-			analyticsService.TakeAllSnapshots(c)
+	locker := svc.Locker(redisClient)
+	sched := scheduler.New(logger).WithLocker(locker, "analytics")
+	sched.Register(
+		scheduler.Job{
+			Name:      "snapshots",
+			Interval:  1 * time.Minute,
+			Exclusive: true,
+			Fn: func(c context.Context) {
+				analyticsService.TakeAllSnapshots(c)
+			},
 		},
-	})
+		// Довідник токенів для арбітражу (P-066): щогодини перевіряє вік,
+		// оновлює біржі, старші за добу. Повне оновлення — кілька хвилин
+		// через ліміти безкоштовного CoinGecko.
+		scheduler.Job{
+			Name:      "token-identities",
+			Interval:  1 * time.Hour,
+			Exclusive: true,
+			Fn:        tokenIDs.RefreshStale,
+		},
+	)
 	sched.Start(ctx)
 
 	// Знімок одразу при старті (щоб графік відображав хоча б поточний стан)
 	go analyticsService.TakeAllSnapshots(ctx)
+	// Довідник токенів — теж при старті (той самий lock, що й у задачі)
+	go func() {
+		if _, err := locker.TryRun(ctx, "tt:job:analytics:token-identities", 0, tokenIDs.RefreshStale); err != nil {
+			logger.Warn("token ids: startup refresh lock failed", "error", err)
+		}
+	}()
 
 	// ── Fiber app ─────────────────────────────────────────────────────────────
 	srv := svc.NewFiber()

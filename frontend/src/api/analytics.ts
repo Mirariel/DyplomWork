@@ -45,6 +45,14 @@ export interface ChartPoint {
 
 export interface ArbitrageOpportunity {
   symbol: string
+  /** CoinGecko id токена (ELON → dogelon-mars), якщо визначено */
+  coin_id?: string
+  /** Повна назва токена */
+  coin_name?: string
+  /** Токен на обох біржах визначено за coin_id / контрактом, а не лише за ціною */
+  verified: boolean
+  /** Інші токени з тим самим тікером на інших біржах (не порівнюються) */
+  other_tokens?: { coin_id?: string; coin_name?: string; exchanges: string[] }[]
   buy_exchange: string
   buy_price: number
   sell_exchange: string

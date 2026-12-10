@@ -602,34 +602,52 @@ Dollar-Cost Averaging: автоматична купівля активу за �
 |---|---|---|
 | min_spread | float | 0.5 (%) |
 
-Ціни символу групуються: біржі, чиї ціни відрізняються від сусідніх не більше ніж на 15%,
-вважаються одним токеном. Спред рахується всередині найбільшої групи, решта бірж іде в
-`excluded` (інший токен з тим самим тікером або замерзлий ринок). Якщо більшості немає,
-рядок повертається з `mismatch: true` у кінці списку (P-065).
+Ціни порівнюються за ідентичністю токена, а не за тікером (P-066). Джерело — довідник
+`token_identities`: `coin_id` CoinGecko і адреса контракту для кожної пари біржа + тікер.
+Під одним тікером може бути кілька токенів (ELON: Dogelon Mars і Echelon), і кожен дає
+окремий рядок. Біржа без ідентичності приєднується до токена з ціною в межах 15%; такий рядок
+має `verified: false`. Усередині токена біржа з далекою ціною (замерзлий ринок) іде в
+`excluded`. Якщо ідентичність невідома й більшості цін немає, рядок повертається з
+`mismatch: true` у кінці списку (P-065).
+
+| Поле | Опис |
+|---|---|
+| coin_id, coin_name | Токен (CoinGecko id і назва), якщо відомий |
+| verified | Токен на обох біржах визначено за `coin_id` / контрактом |
+| other_tokens | Інші токени з тим самим тікером: `{coin_id, coin_name, exchanges}` |
+| excluded | Біржі цього токена з ціною, далекою від решти |
+| mismatch | Різні ціни без більшості, ідентичність невідома |
 
 **Відповідь 200:**
 ```json
 [
   {
-    "symbol": "HFT",
-    "buy_exchange": "gate",
-    "buy_price": 0.002498,
+    "symbol": "EDGE",
+    "coin_id": "edgex",
+    "coin_name": "edgeX",
+    "buy_exchange": "bybit",
+    "buy_price": 0.1692,
     "sell_exchange": "kucoin",
-    "sell_price": 0.00257,
-    "spread_usd": 0.000072,
-    "spread_pct": 2.88,
+    "sell_price": 0.1721,
+    "spread_usd": 0.0029,
+    "spread_pct": 1.71,
+    "verified": true,
     "mismatch": false,
-    "excluded": [{ "exchange": "binance", "price": 0.00711 }]
+    "other_tokens": [{ "coin_id": "definitive", "coin_name": "Definitive", "exchanges": ["gate"] }]
   },
   {
-    "symbol": "MA",
+    "symbol": "ACE",
+    "coin_id": "endurance",
+    "coin_name": "Fusionist",
     "buy_exchange": "gate",
-    "buy_price": 0.0000313,
-    "sell_exchange": "bybit",
-    "sell_price": 668.64,
-    "spread_usd": 668.64,
-    "spread_pct": 2136229931.95,
-    "mismatch": true
+    "buy_price": 0.07553,
+    "sell_exchange": "binance",
+    "sell_price": 0.0759,
+    "spread_usd": 0.00037,
+    "spread_pct": 0.49,
+    "verified": false,
+    "mismatch": false,
+    "excluded": [{ "exchange": "kucoin", "price": 0.04087 }]
   }
 ]
 ```
