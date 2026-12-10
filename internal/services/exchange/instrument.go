@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/shopspring/decimal"
 )
 
 // InstrumentRules — обмеження біржі на ордер. Нуль у полі — обмеження немає.
@@ -89,7 +91,8 @@ func applyRules(req PlaceOrderRequest, r InstrumentRules) (PlaceOrderRequest, er
 	qty := req.Quantity
 	unit := "coins"
 	if r.ContractValue > 0 {
-		qty /= r.ContractValue
+		// у decimal: float 0.0537/0.01 = 5.3699999…, і floor з'їв би контракт
+		qty = decimal.NewFromFloat(qty).Div(decimal.NewFromFloat(r.ContractValue)).InexactFloat64()
 		unit = "contracts"
 	}
 	if r.QtyStep > 0 {
@@ -106,37 +109,29 @@ func applyRules(req PlaceOrderRequest, r InstrumentRules) (PlaceOrderRequest, er
 	}
 	req.orderQty = qty
 	if r.ContractValue > 0 {
-		req.Quantity = roundToStep(qty*r.ContractValue, r.ContractValue*stepOr(r.QtyStep), math.Round)
+		req.Quantity = decimal.NewFromFloat(qty).Mul(decimal.NewFromFloat(r.ContractValue)).InexactFloat64()
 	} else {
 		req.Quantity = qty
 	}
 	return req, nil
 }
 
-func stepOr(step float64) float64 {
-	if step > 0 {
-		return step
-	}
-	return 1
-}
-
 // roundToStep округлює v до кратного step (mode: math.Floor / math.Round / math.Ceil).
-// Допуск 1e-9 кроку — щоб 0.3/0.1 = 2.9999999 не округлилося вниз до 0.2.
+// Рахується в точній десятковій арифметиці (shopspring/decimal): v і step
+// беруться в найкоротшому десятковому записі float (0.3 → "0.3"), тож
+// 0.3/0.1 рівно 3, а не 2.9999999, і в результаті немає шуму float.
 func roundToStep(v, step float64, mode func(float64) float64) float64 {
 	if step <= 0 {
 		return v
 	}
-	n := v / step
-	if mode(n) != n {
-		if r := math.Round(n); math.Abs(n-r) < 1e-9 {
-			n = r
-		}
+	s := decimal.NewFromFloat(step)
+	n := decimal.NewFromFloat(v).Div(s)
+	whole := n.Floor()
+	if frac := n.Sub(whole); !frac.IsZero() {
+		// mode вирішує лише, куди йде дробова частина: 0 (вниз) чи 1 (вгору).
+		whole = whole.Add(decimal.NewFromFloat(mode(frac.InexactFloat64())))
 	}
-	res := mode(n) * step
-	// прибираємо шум float (0.30000000000000004 → 0.3)
-	dec := stepDecimals(step)
-	p, _ := strconv.ParseFloat(strconv.FormatFloat(res, 'f', dec, 64), 64)
-	return p
+	return whole.Mul(s).InexactFloat64()
 }
 
 // stepDecimals — кількість знаків після коми в кроці (0.001 → 3, 1 → 0).
@@ -149,7 +144,7 @@ func stepDecimals(step float64) int {
 }
 
 func formatStep(v, step float64) string {
-	return strconv.FormatFloat(v, 'f', stepDecimals(step), 64)
+	return decimal.NewFromFloat(v).StringFixed(int32(stepDecimals(step)))
 }
 
 func trimFloat(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
