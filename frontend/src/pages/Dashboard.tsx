@@ -15,7 +15,7 @@ import ExchangeSelector from '../components/ExchangeSelector'
 import { useWebSocket } from '../ws'
 import CoinModal from '../components/CoinModal'
 import PositionsTable from '../components/PositionsTable'
-import { parseLeverage, fmt$, fmtPercent } from '../lib/format'
+import { parseLeverage, fmt$, fmtPercent, fmtUsdPrice } from '../lib/format'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -377,7 +377,7 @@ export default function Dashboard() {
                           {symbol}
                         </span>
                       </td>
-                      <td className="px-5 py-3 text-right text-slate-300">{fmt$(price)}</td>
+                      <td className="px-5 py-3 text-right text-slate-300">{fmtUsdPrice(price)}</td>
                     </tr>
                   ))}
                 </tbody>

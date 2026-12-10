@@ -3,6 +3,7 @@ import { FieldWrap, Field, SelectField, Toggle } from '../fields'
 import { calcScaledSubOrders } from '../../types'
 import type { ScaledInput } from '../../schemas'
 import type { ScaledOrder } from '../../types'
+import { fmtQty, fmtUsdPrice } from '../../../lib/format'
 
 export function ScaledForm() {
   const { register, watch, setValue, formState: { errors } } = useFormContext<ScaledInput>()
@@ -59,8 +60,8 @@ export function ScaledForm() {
                 {preview.map((row, i) => (
                   <tr key={i} className="border-t border-slate-700 hover:bg-slate-700/30">
                     <td className="px-3 py-1.5 text-slate-500">{i + 1}</td>
-                    <td className="px-3 py-1.5 text-white">${row.price.toFixed(2)}</td>
-                    <td className="px-3 py-1.5 text-slate-300">{row.size.toFixed(6)}</td>
+                    <td className="px-3 py-1.5 text-white">{fmtUsdPrice(row.price)}</td>
+                    <td className="px-3 py-1.5 text-slate-300">{fmtQty(row.size)}</td>
                   </tr>
                 ))}
               </tbody>

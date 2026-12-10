@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fmt$, fmtDateTime, fmtNum, fmtPct, fmtPercent, fmtPrice } from '../format'
+import { fmt$, fmtDateTime, fmtNum, fmtPct, fmtPercent, fmtPrice, fmtQty, fmtUsdPrice, priceDecimals, priceInput } from '../format'
 
 describe('format', () => {
   it('fmt$ — долари з двома знаками', () => {
@@ -24,6 +24,34 @@ describe('format', () => {
     expect(fmtPrice(12.5)).toBe('12.50')
     expect(fmtPrice(12.3456)).toBe('12.3456')
     expect(fmtPrice(0.000123)).toBe('0.000123')
+  })
+
+  it('fmtPrice / fmtUsdPrice — дрібні ціни не стають 0.00', () => {
+    expect(fmtPrice(0.000000005)).toBe('0.000000005')
+    expect(fmtPrice(1.144e-8)).toBe('0.00000001144')
+    expect(fmtPrice(0.00001234567)).toBe('0.00001235')
+    expect(fmtUsdPrice(0.0000313)).toBe('$0.0000313')
+    expect(fmtUsdPrice(668.64)).toBe('$668.64')
+    expect(fmtUsdPrice(-0.0005)).toBe('-$0.0005')
+    expect(fmtUsdPrice(0)).toBe('$0')
+  })
+
+  it('priceDecimals і priceInput — точність для поля вводу й ордера', () => {
+    expect(priceDecimals(65000)).toBe(2)
+    expect(priceDecimals(12.3)).toBe(4)
+    expect(priceDecimals(0.5)).toBe(6)
+    expect(priceDecimals(0.000000005)).toBe(12)
+    expect(priceInput(65432.123)).toBe('65432.12')
+    expect(priceInput(0.000000005)).toBe('0.000000005')
+    expect(priceInput(1.5)).toBe('1.5')
+    expect(priceInput(100)).toBe('100')
+    expect(priceInput(0)).toBe('')
+  })
+
+  it('fmtQty — дрібні кількості не обрізаються', () => {
+    expect(fmtQty(0.00000012)).toBe('0.00000012')
+    expect(fmtQty(1234567.891)).toBe('1,234,567.89')
+    expect(fmtQty(0.5)).toBe('0.5')
   })
 
   it('fmtDateTime — ISO і мілісекунди, порожня дата → тире', () => {

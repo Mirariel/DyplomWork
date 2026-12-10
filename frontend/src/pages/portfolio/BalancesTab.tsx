@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Pencil } from 'lucide-react'
 import { getPortfolio, type UserAsset } from '../../api'
-import { fmt$, fmtPct } from '../../lib/format'
+import { fmt$, fmtPct, fmtQty, fmtUsdPrice } from '../../lib/format'
 import { DetailModal } from './DetailModal'
 import { EditPriceModal } from './EditPriceModal'
 import { ALL, Spinner } from './shared'
@@ -63,12 +63,12 @@ export function BalancesTab({ selectedExchange }: { selectedExchange: string }) 
                   >
                     <td className="px-4 py-3 font-medium text-white">{a.symbol}</td>
                     <td className="px-4 py-3 text-slate-400 capitalize">{a.exchange}</td>
-                    <td className="px-4 py-3 text-slate-300">{a.quantity.toFixed(6)}</td>
+                    <td className="px-4 py-3 text-slate-300">{fmtQty(a.quantity)}</td>
                     <td className="px-4 py-3 text-slate-300">
-                      {a.avg_buy_price > 0 ? fmt$(a.avg_buy_price) : <span className="text-slate-600">—</span>}
+                      {a.avg_buy_price > 0 ? fmtUsdPrice(a.avg_buy_price) : <span className="text-slate-600">—</span>}
                       {a.manually_set && <span className="ml-1 text-xs text-blue-400" title="Manually set">✎</span>}
                     </td>
-                    <td className="px-4 py-3 text-slate-300">{fmt$(a.current_price)}</td>
+                    <td className="px-4 py-3 text-slate-300">{fmtUsdPrice(a.current_price)}</td>
                     <td className="px-4 py-3 text-slate-200 font-medium">{fmt$(value)}</td>
                     <td className="px-4 py-3">
                       {pnl !== null ? (

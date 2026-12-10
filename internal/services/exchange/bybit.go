@@ -379,6 +379,12 @@ func (by *Bybit) GetPrices(ctx context.Context, symbols []string) (map[string]fl
 			if !strings.HasSuffix(t.Symbol, "USDT") {
 				continue
 			}
+			// spot іде першим: linear (ф'ючерси, зокрема токенізовані акції під
+			// тікерами на кшталт ETN, MA) лише доповнює відсутні символи, а не
+			// перезаписує спотову ціну.
+			if _, seen := prices[t.Symbol]; seen {
+				continue
+			}
 			price := parseFloat(t.LastPrice)
 			prices[t.Symbol] = price
 			prices[strings.TrimSuffix(t.Symbol, "USDT")] = price

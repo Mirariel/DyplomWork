@@ -10,7 +10,7 @@ import {
 } from '../api'
 import { OrderForm } from '../orders/components/OrderForm'
 import { SymbolPanel } from '../components/SymbolPanel'
-import { fmt$, fmtDateTime } from '../lib/format'
+import { fmtUsdPrice, fmtDateTime } from '../lib/format'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -74,7 +74,7 @@ function mergeRows(orders: Order[], smartOrders: SmartOrder[]): UnifiedRow[] {
       kind: 'order', id: o.id, credentialId: o.credential_id, exchange: o.exchange,
       symbol: o.symbol, side: o.side, category: o.category, leverage: o.leverage,
       type: o.type, quantity: o.quantity, price: o.price,
-      priceLabel: o.price > 0 ? fmt$(o.price) : '—',
+      priceLabel: o.price > 0 ? fmtUsdPrice(o.price) : '—',
       status: o.status, createdAt: o.created_at,
       // ордери ботів скасовує сам бот (Stop), інакше сітка розсинхронізується
       cancellable: !o.bot_id && (o.status === 'new' || o.status === 'partial'),
@@ -90,7 +90,7 @@ function mergeRows(orders: Order[], smartOrders: SmartOrder[]): UnifiedRow[] {
       symbol: o.symbol, side: o.side, category: o.category, leverage: o.leverage,
       type: (o.type ?? '').replace(/_/g, ' '), quantity: o.quantity,
       price: isTrailing ? o.callback_rate : o.trigger_price,
-      priceLabel: isTrailing ? `${o.callback_rate}%` : o.trigger_price > 0 ? fmt$(o.trigger_price) : '—',
+      priceLabel: isTrailing ? `${o.callback_rate}%` : o.trigger_price > 0 ? fmtUsdPrice(o.trigger_price) : '—',
       status: o.status, createdAt: o.created_at, cancellable: o.status === 'active',
     })
   }

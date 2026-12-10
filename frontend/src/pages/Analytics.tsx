@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { getSummary, getCoins, getArbitrage } from '../api'
-import { fmt$, fmtPercent } from '../lib/format'
+import { fmt$, fmtPercent, fmtUsdPrice } from '../lib/format'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -160,6 +160,10 @@ function ArbitrageSection() {
     staleTime: 0,
   })
 
+  const [showMismatch, setShowMismatch] = useState(false)
+  const mismatchCount = opps.filter((o) => o.mismatch).length
+  const rows = showMismatch ? opps : opps.filter((o) => !o.mismatch)
+
   const spreadColor = (pct: number) => {
     if (pct >= 1) return 'text-green-400'
     if (pct >= 0.5) return 'text-yellow-400'
@@ -191,6 +195,20 @@ function ArbitrageSection() {
           <RefreshCw size={13} className={isFetching ? 'animate-spin' : ''} />
           Refresh
         </button>
+        {mismatchCount > 0 && (
+          <label
+            className="flex items-center gap-2 text-xs text-slate-400 cursor-pointer select-none"
+            title="Same ticker, prices differ many times over with no majority: most likely different tokens"
+          >
+            <input
+              type="checkbox"
+              checked={showMismatch}
+              onChange={(e) => setShowMismatch(e.target.checked)}
+              className="accent-blue-500"
+            />
+            Show {mismatchCount} suspected ticker collisions
+          </label>
+        )}
       </div>
 
       {isLoading ? (
@@ -210,7 +228,7 @@ function ArbitrageSection() {
               </tr>
             </thead>
             <tbody>
-              {opps.length === 0 ? (
+              {rows.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-6 text-slate-500 text-center">
                     No arbitrage opportunities found.{' '}
@@ -219,17 +237,38 @@ function ArbitrageSection() {
                   </td>
                 </tr>
               ) : (
-                opps.map((opp) => (
+                rows.map((opp) => (
                   <tr
                     key={`${opp.symbol}-${opp.buy_exchange}-${opp.sell_exchange}`}
-                    className="border-b border-slate-700/50 hover:bg-slate-700/40 transition-colors"
+                    className={`border-b border-slate-700/50 hover:bg-slate-700/40 transition-colors ${opp.mismatch ? 'opacity-60' : ''}`}
                   >
-                    <td className="px-4 py-3 font-medium text-white">{opp.symbol}</td>
+                    <td className="px-4 py-3 font-medium text-white">
+                      <div className="flex items-center gap-1.5">
+                        {opp.symbol}
+                        {opp.mismatch && (
+                          <span
+                            className="text-[10px] px-1.5 py-0.5 rounded bg-red-500/15 text-red-400 font-normal"
+                            title="Prices differ many times over: most likely different tokens under one ticker"
+                          >
+                            different tokens?
+                          </span>
+                        )}
+                      </div>
+                      {opp.excluded && opp.excluded.length > 0 && (
+                        <div
+                          className="text-[11px] text-slate-500 font-normal mt-0.5"
+                          title="Same ticker, but the price is far from the other exchanges: a different token or a frozen (delisted) market. Not compared."
+                        >
+                          price mismatch, skipped:{' '}
+                          {opp.excluded.map((e) => `${e.exchange} (${fmtUsdPrice(e.price)})`).join(', ')}
+                        </div>
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-slate-300 capitalize">{opp.buy_exchange}</td>
-                    <td className="px-4 py-3 text-slate-300">{fmt$(opp.buy_price)}</td>
+                    <td className="px-4 py-3 text-slate-300">{fmtUsdPrice(opp.buy_price)}</td>
                     <td className="px-4 py-3 text-slate-300 capitalize">{opp.sell_exchange}</td>
-                    <td className="px-4 py-3 text-slate-300">{fmt$(opp.sell_price)}</td>
-                    <td className="px-4 py-3 text-green-400">{fmt$(opp.spread_usd)}</td>
+                    <td className="px-4 py-3 text-slate-300">{fmtUsdPrice(opp.sell_price)}</td>
+                    <td className="px-4 py-3 text-green-400">{fmtUsdPrice(opp.spread_usd)}</td>
                     <td
                       className={`px-4 py-3 font-medium ${spreadColor(opp.spread_pct)}`}
                     >

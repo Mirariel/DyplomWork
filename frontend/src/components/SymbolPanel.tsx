@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { createChart, ColorType, CrosshairMode } from 'lightweight-charts'
 import type { IChartApi, ISeriesApi, LogicalRange, UTCTimestamp } from 'lightweight-charts'
 import { TrendingUp, TrendingDown, Star, Search } from 'lucide-react'
+import { fmtUsdPrice, priceDecimals } from '../lib/format'
 
 type Interval = '1m' | '5m' | '15m' | '1h' | '4h' | '1d'
 
@@ -230,6 +231,10 @@ export function SymbolPanel({ symbol, onSymbolChange }: Props) {
       // перший вигляд не відмалюється, інакше довантаження почалось би даремно.
       settlingRef.current = true
       applyInitialView()
+      // Точність шкали — під ціну монети: за замовчуванням 2 знаки, і для
+      // дешевих монет (0.000000005) уся шкала й свічки були б 0.00.
+      const dec = priceDecimals(data[data.length - 1].close)
+      cs.applyOptions({ priceFormat: { type: 'price', precision: dec, minMove: 1 / 10 ** dec } })
       cs.setData(data.map(toCandle))
       vs.setData(data.map(toVolume))
       chartApi.current?.timeScale().scrollToRealTime()
@@ -402,7 +407,7 @@ export function SymbolPanel({ symbol, onSymbolChange }: Props) {
         {lastCandle && (
           <div className="ml-auto flex items-center gap-2">
             <span className="text-white font-semibold font-mono">
-              ${lastCandle.close.toLocaleString('en-US', { maximumFractionDigits: lastCandle.close < 1 ? 6 : 2 })}
+              {fmtUsdPrice(lastCandle.close)}
             </span>
             <span className={`flex items-center gap-0.5 text-xs font-medium ${isUp ? 'text-green-400' : 'text-red-400'}`}>
               {isUp ? <TrendingUp size={12} /> : <TrendingDown size={12} />}

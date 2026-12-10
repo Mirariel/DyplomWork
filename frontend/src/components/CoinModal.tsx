@@ -5,7 +5,7 @@ import { getCredentials, placeOrder, createBot, createDCA } from '../api'
 import type { PlaceOrderPayload, CreateBotPayload, CreateDCAPayload } from '../api'
 import PriceChart from './PriceChart'
 import AccountSelect, { credentialLabel, useActiveCredentials, apiErrorMessage } from './AccountSelect'
-import { fmt$ } from '../lib/format'
+import { fmtUsdPrice, priceInput } from '../lib/format'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -73,11 +73,11 @@ function InfoTab({ symbol, currentPrice }: { symbol: string; currentPrice: numbe
 
   const stats = [
     { label: '24h Change',    value: `${positive ? '+' : ''}${changePct.toFixed(2)}%`, color: positive ? 'text-green-400' : 'text-red-400' },
-    { label: 'Current Price', value: fmt$(currentPrice) },
-    { label: '24h High',      value: fmt$(parseFloat(ticker.highPrice)) },
-    { label: '24h Low',       value: fmt$(parseFloat(ticker.lowPrice)) },
-    { label: 'Open Price',    value: fmt$(parseFloat(ticker.openPrice)) },
-    { label: 'Avg Price',     value: fmt$(parseFloat(ticker.weightedAvgPrice)) },
+    { label: 'Current Price', value: fmtUsdPrice(currentPrice) },
+    { label: '24h High',      value: fmtUsdPrice(parseFloat(ticker.highPrice)) },
+    { label: '24h Low',       value: fmtUsdPrice(parseFloat(ticker.lowPrice)) },
+    { label: 'Open Price',    value: fmtUsdPrice(parseFloat(ticker.openPrice)) },
+    { label: 'Avg Price',     value: fmtUsdPrice(parseFloat(ticker.weightedAvgPrice)) },
     { label: 'Volume (24h)',  value: `${parseFloat(ticker.volume).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${symbol}` },
     { label: 'Turnover',      value: `$${(parseFloat(ticker.quoteVolume) / 1_000_000).toFixed(1)}M` },
     { label: 'Trades (24h)',  value: ticker.count.toLocaleString() },
@@ -130,7 +130,7 @@ function TradeTab({ symbol, currentPrice }: { symbol: string; currentPrice: numb
   const [orderType, setOrderType] = useState<'market' | 'limit'>('market')
   const [selectedCredId, setSelectedCredId] = useState('')
   const [quantity, setQuantity] = useState('')
-  const [price, setPrice]       = useState(currentPrice.toFixed(2))
+  const [price, setPrice]       = useState(priceInput(currentPrice))
   const [msg, setMsg]           = useState('')
 
   const activeCredId = selectedCredId || (activeCreds[0]?.id?.toString() ?? '')
@@ -292,8 +292,8 @@ function BotTab({ symbol, currentPrice }: { symbol: string; currentPrice: number
       exchange: activeEx,
       symbol: `${symbol}USDT`,
       category: 'spot',
-      price_low:    parseFloat(priceLow.toFixed(8)),
-      price_high:   parseFloat(priceHigh.toFixed(8)),
+      price_low:    parseFloat(priceInput(priceLow)), // toFixed(8) обнуляв ціни дешевих монет
+      price_high:   parseFloat(priceInput(priceHigh)),
       grids:        p.grids,
       qty_per_grid: parseFloat(qtyPerGrid.toFixed(8)),
     }
@@ -369,8 +369,8 @@ function BotTab({ symbol, currentPrice }: { symbol: string; currentPrice: number
 
           {/* Preset details */}
           <div className="bg-slate-700/30 rounded-lg p-3 grid grid-cols-2 gap-y-1.5 text-xs">
-            <div><span className="text-slate-400">Low: </span><span className="text-white">{fmt$(priceLow)}</span></div>
-            <div><span className="text-slate-400">High: </span><span className="text-white">{fmt$(priceHigh)}</span></div>
+            <div><span className="text-slate-400">Low: </span><span className="text-white">{fmtUsdPrice(priceLow)}</span></div>
+            <div><span className="text-slate-400">High: </span><span className="text-white">{fmtUsdPrice(priceHigh)}</span></div>
             <div><span className="text-slate-400">Grids: </span><span className="text-white">{p.grids}</span></div>
             <div><span className="text-slate-400">Range: </span><span className="text-white">±{p.rangePercent / 2}%</span></div>
             <div className="col-span-2"><span className="text-slate-400">Qty/grid: </span><span className="text-white">{isFinite(qtyPerGrid) ? qtyPerGrid.toFixed(6) : '—'} {symbol}</span></div>
@@ -472,7 +472,7 @@ export default function CoinModal({ symbol, price, onClose }: CoinModalProps) {
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-700 flex-shrink-0">
           <div className="flex items-center gap-3">
             <span className="text-xl font-bold text-white">{symbol}</span>
-            <span className="text-lg font-semibold text-slate-300">{fmt$(price)}</span>
+            <span className="text-lg font-semibold text-slate-300">{fmtUsdPrice(price)}</span>
             <a
               href={`https://www.tradingview.com/chart/?symbol=${tvSymbol}`}
               target="_blank"

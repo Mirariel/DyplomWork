@@ -1,7 +1,7 @@
 import { X, ExternalLink } from 'lucide-react'
 import { type Position, type UserAsset } from '../../api'
 import PriceChart from '../../components/PriceChart'
-import { fmt$ } from '../../lib/format'
+import { fmt$, fmtUsdPrice } from '../../lib/format'
 import { SideBadge, Stat } from './shared'
 
 // ─── Detail modal ─────────────────────────────────────────────────────────────
@@ -54,8 +54,8 @@ export function DetailModal({ item, exchange, onClose }: {
           {isAsset ? (
             <>
               <Stat label="Quantity" value={`${(item as UserAsset).quantity}`} />
-              <Stat label="Avg Buy Price" value={fmt$((item as UserAsset).avg_buy_price)} />
-              <Stat label="Current Price" value={fmt$((item as UserAsset).current_price)} />
+              <Stat label="Avg Buy Price" value={fmtUsdPrice((item as UserAsset).avg_buy_price)} />
+              <Stat label="Current Price" value={fmtUsdPrice((item as UserAsset).current_price)} />
               <Stat
                 label="Position Value"
                 value={fmt$((item as UserAsset).quantity * (item as UserAsset).current_price)}
@@ -74,8 +74,8 @@ export function DetailModal({ item, exchange, onClose }: {
           ) : (
             <>
               <Stat label="Size" value={`${(item as Position).quantity}`} />
-              <Stat label="Entry Price" value={fmt$((item as Position).entry_price)} />
-              <Stat label="Mark Price" value={fmt$((item as Position).mark_price)} />
+              <Stat label="Entry Price" value={fmtUsdPrice((item as Position).entry_price)} />
+              <Stat label="Mark Price" value={fmtUsdPrice((item as Position).mark_price)} />
               <Stat label="Unrealized PnL" value={fmt$((item as Position).pnl)} pnl />
               <Stat label="Leverage" value={(item as Position).leverage} />
               <Stat label="Margin" value={(item as Position).margin_mode} />

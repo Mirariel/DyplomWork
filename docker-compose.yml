@@ -184,9 +184,14 @@ services:
       DB_USER:     root
       DB_PASSWORD: ${DB_PASSWORD:-tradetracker}
       DB_NAME:     ${DB_NAME:-tradetracker_go}
+
+      # Живі ціни (потоки market-data) для арбітражу і знімків портфеля, lock задач
+      REDIS_URL: redis:6379
     depends_on:
       migrate:
         condition: service_completed_successfully
+      redis:
+        condition: service_started
     networks:
       - tradetracker
 

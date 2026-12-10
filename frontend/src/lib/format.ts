@@ -25,13 +25,42 @@ export const fmtPercent = (v: number) => `${v.toFixed(2)}%`
 export const fmtNum = (n: number, decimals = 2) =>
   n.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
 
-/** Price: up to 6 decimals below 1, 4 below 100, 2 above; trailing zeros trimmed to 2 */
-export function fmtPrice(n: number): string {
-  if (n === 0) return '0'
+/**
+ * Скільки знаків після коми потрібно, щоб ціна не перетворилась на 0.00:
+ * 2 від 100, 4 від 1, а нижче 1 — до 4 значущих цифр після нулів
+ * (0.000123 → 7, 0.000000005 → 12), щонайменше 6, щонайбільше 18.
+ */
+export function priceDecimals(n: number): number {
   const abs = Math.abs(n)
-  const dec = abs < 1 ? 6 : abs < 100 ? 4 : 2
-  const s = n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: dec })
+  if (!abs || !isFinite(abs)) return 2
+  if (abs >= 100) return 2
+  if (abs >= 1) return 4
+  return Math.min(18, Math.max(6, Math.ceil(-Math.log10(abs)) + 3))
+}
+
+/** Price with thousands separators; tiny prices keep their significant digits. Trailing zeros trimmed to 2. */
+export function fmtPrice(n: number): string {
+  if (!n || !isFinite(n)) return '0'
+  const s = n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: priceDecimals(n) })
   return s.replace(/(\.\d{2}\d*?)0+$/, '$1')
+}
+
+/** Ціна в доларах: $65,432.10, $0.000000005. Для сум і PnL — fmt$. */
+export const fmtUsdPrice = (n: number) =>
+  `${n < 0 ? '-' : ''}$${fmtPrice(Math.abs(n ?? 0))}`
+
+/** Ціна для поля вводу і тіла ордера: без роздільників тисяч, з потрібною точністю. */
+export function priceInput(n: number): string {
+  if (!n || !isFinite(n)) return ''
+  return n.toFixed(priceDecimals(n)).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')
+}
+
+/** Кількість монет: до 8 знаків для дрібних, роздільники тисяч, без зайвих нулів. */
+export function fmtQty(n: number): string {
+  if (!n || !isFinite(n)) return '0'
+  const abs = Math.abs(n)
+  const dec = abs >= 1000 ? 2 : abs >= 1 ? 4 : Math.max(8, priceDecimals(n))
+  return n.toLocaleString('en-US', { maximumFractionDigits: dec })
 }
 
 /** Date and time: "Dec 5, 14:30". ISO string or Unix ms; empty / zero date → "—" */
