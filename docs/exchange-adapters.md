@@ -57,6 +57,34 @@ type ClosedOrdersImporter interface {
 Синк викликає його один раз для кожного ключа й лише для періоду, старшого за найстарішу
 збережену угоду.
 
+### OpenOrdersLister (опціональний — Binance, OKX, Bybit)
+```go
+type OpenOrdersLister interface {
+    OpenOrderIDs(ctx context.Context, creds Credentials, symbol string, cat OrderCategory) (map[string]bool, error)
+}
+```
+ID усіх відкритих ордерів символу одним запитом (Binance `openOrders`, OKX `orders-pending`,
+Bybit `order/realtime`). Grid-бот перевіряє статус окремо лише для ордерів, яких у списку
+немає. Сторінка, обрізана лімітом (OKX 100, Bybit 50), — `ErrOpenOrdersTruncated`, і бот
+перевіряє ордери по одному.
+
+### OrderEventStreamer (опціональний — OKX)
+```go
+type OrderEventStreamer interface {
+    StreamOrderEvents(ctx context.Context, creds Credentials, onEvent func(OrderEvent)) error
+}
+```
+Приватний WebSocket (`wss://ws.okx.com:8443/ws/v5/private`, для Demo Trading —
+`wss://wspap.okx.com:8443/ws/v5/private`): логін з підписом
+`HMAC-SHA256(unix_seconds + "GET" + "/users/self/verify")`, підписка на канал `orders`.
+Відхилений логін — `ErrStreamAuth`.
+
+### TickerStream (публічні ціни)
+`exchange.TickerStreams()` — потоки цін без ключів: Binance `!miniTicker@arr` (усі пари раз на
+секунду), OKX `tickers` (`BASE-USDT`), Bybit spot `tickers.BASEUSDT`. Ping кожні 20 с, з'єднання
+без повідомлень 90 с вважається мертвим. Bybit відхиляє весь запит підписки через один
+невідомий символ (P-062), тому кожен топік — окремим запитом.
+
 ### PlaceOrderRequest
 ```go
 type PlaceOrderRequest struct {

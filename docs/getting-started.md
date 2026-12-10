@@ -44,7 +44,7 @@ docker compose up --build -d
 | MySQL | localhost:3306 | |
 | Redis | localhost:6379 | |
 
-Міграції 000001–000025 застосовуються автоматично (одноразовий контейнер `migrate`), разом з
+Міграції 000001–000026 застосовуються автоматично (одноразовий контейнер `migrate`), разом з
 Go-backfill схеми v4 між 000019 і 000020. Ручні кроки `migrations/manual/` не застосовуються.
 
 ```bash
@@ -106,6 +106,7 @@ TELEGRAM_CHAT_ID=
 # Опціонально: NATS_URL, MARKET_DATA_URL / TRADING_URL / ANALYTICS_URL,
 # SYNC_LIVE_INTERVAL (20s), SYNC_DEEP_INTERVAL (15m), ANTHROPIC_API_KEY (AI-порадник),
 # CORS_ORIGINS (http://localhost:3000,http://localhost:5173) — origin фронтенду для api-gateway
+# PRICE_STREAMS (true) — WebSocket-потоки цін бірж; false — лише REST раз на 30 с
 ```
 
 Повний список змінних — `DescriptionsProject.md`, розділ «Змінні середовища».

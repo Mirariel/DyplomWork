@@ -49,9 +49,10 @@
 | 22 | Знахідки аудиту: один планувальник знімків (analytics), AI-порадник на `claude-opus-5-5`, помилки БД більше не ігноруються (AI-контекст, метрики trading), видалено моноліт `cmd/server`, `gofmt` |
 | 23 | Відкриті ордери лише ті, що живі на біржі (планувальник `order-status`), догрузка історії свічок на графіку, округлення ордерів до кроку лоту і тіку + розмір OKX SWAP у контрактах (P-053), виправлений grid-бот (P-054, міграція 000023), `ResolveTrader` / `DecryptCredentials` (P-055), перевірка `JWT_SECRET` (P-056), рефакторинг: `fail()`, `internal/app`, `frontend/src/api/`, `pages/portfolio/` |
 | 24 | Видалення ботів (`deleted_at`, P-058, міграція 000024), lock фонових задач у Redis (P-057), `context` у викликах бірж (P-060), JWT лише в httpOnly cookie (P-059), ключі Demo Trading для Binance / OKX / Bybit (міграція 000025) |
+| 25 | Продуктивність і точність: індекси під графік портфеля й історію (P-063, міграція 000026), точна десяткова арифметика ордерів і сітки (`shopspring/decimal`, P-061), один запит відкритих ордерів на grid-бота замість запиту на кожен рівень, WebSocket-потоки цін Binance / OKX / Bybit (P-062), приватний потік ордерів OKX, що будить grid-ботів |
 
 Етапи 19–21 злито в `master` 28.11.2026 (merge-коміти, по одному на гілку). Етапи 23–24 злито в
-`master` 05–06.12.2026; `master` і локальна гілка `local/v4-with-okx-fix` зараз однакові.
+`master` 05–06.12.2026, етап 25 — 10.12.2026; `master` і локальна гілка `local/v4-with-okx-fix` зараз однакові.
 
 **Сервіси (Docker Compose):**
 
@@ -66,12 +67,12 @@
 | Prometheus | http://localhost:9090 | метрики |
 | Grafana | http://localhost:3001 | дашборд (admin / admin) |
 | MySQL 8 | localhost:3306 | основне сховище |
-| Redis | localhost:6379 | кеш цін |
+| Redis | localhost:6379 | кеш цін, lock фонових задач |
 
 **БД:** MySQL у Docker. Основна база з даними — `tradetracker_v4_demo` (стек запускається з
 `DB_NAME=tradetracker_v4_demo`), `tradetracker_go` (значення за замовчуванням) порожня.
-`tradetracker_v4_demo` на міграції **25** (бекап перед 24–25 — `DyplomWork-backup-2026-12-06/`),
-`tradetracker_go` — на **22** (підтягнеться до 25 при першому запуску стека з цією БД). Ручні кроки `migrations/manual/001–003` застосовано 28.11.2026
+`tradetracker_v4_demo` на міграції **26** (бекапи перед 24–25 і перед 26 — `DyplomWork-backup-2026-12-06/`),
+`tradetracker_go` — на **22** (підтягнеться до 26 при першому запуску стека з цією БД). Ручні кроки `migrations/manual/001–003` застосовано 28.11.2026
 (бекапи — `DyplomWork-backup-2026-11-28/`).
 **Запуск:** `docker compose up --build -d` (11 контейнерів, міграції застосовуються автоматично).
 
@@ -109,6 +110,8 @@ assets (довідник монет)                                ← markets,
 | Міграції | `golang-migrate/migrate/v4` | v4.19.1 |
 | Auth | `golang-jwt/jwt/v5` | v5.3.1 |
 | WebSocket | `gofiber/websocket/v2` | v2.2.1 |
+| WS-клієнт до бірж | `fasthttp/websocket` | v1.5.3 |
+| Гроші | `shopspring/decimal` | v1.6.0 |
 | Шифрування ключів | stdlib `crypto/aes` (AES-256-GCM) | — |
 | Валідація | `go-playground/validator/v10` | v10.30.3 |
 | Redis | `redis/go-redis/v9` | v9.20.0 |
@@ -145,16 +148,16 @@ assets (довідник монет)                                ← markets,
 | Тести HTTP-handlers / E2E | Немає. Є unit-тести адаптерів, інтеграційні тести репозиторіїв, синку й міграції, vitest для фронтенду |
 | Відновлення пароля | Немає (лише вручну через БД) |
 | `total_profit` grid-ботів, створених до 000023 | Завищений (стара формула, P-054); перераховується лише для нових угод |
-| Grid-бот | Статус кожного ордера перевіряється окремим запитом (на сотню рівнів — сотня запитів кожні 10 с); зустрічний sell не враховує комісію в базовій монеті |
+| Grid-бот | Зустрічний sell не враховує комісію в базовій монеті. Приватний потік ордерів є лише для OKX; Binance і Bybit опитуються раз на 10 с (один запит відкритих ордерів на бота) |
+| Потоки в кількох копіях сервісу | Потоки цін і ордерів живуть у процесі: кожна копія market-data / trading відкриває свої з'єднання, а `Wake` бачить лише копія з потоком. Для диплома запускається одна копія |
 
 ---
 
 ## Можливі наступні кроки
 
-- Оптимізація запитів (`EXPLAIN` для важких вибірок історії й аналітики, індекси)
 - Відновлення пароля (`POST /api/auth/forgot-password`)
 - E2E-тести handlers (`httptest` / testcontainers)
-- Перевірка статусів grid-ботів одним запитом `openOrders` на акаунт; комісія в зустрічному sell
+- Приватні потоки ордерів Binance (listenKey) і Bybit; комісія в зустрічному sell
 - Фабрика ключів react-query (зараз ключі кешу — рядки в кожному компоненті)
 - Імпорт CSV-виписок бірж для історії, яку не віддає API
 - Окрема БД на сервіс, gRPC замість HTTP-проксі
@@ -169,7 +172,7 @@ assets (довідник монет)                                ← markets,
    2 goroutines; кожна задача планувальника — goroutine. Спільний стан — `sync.RWMutex` або канали.
 3. **SQL явний, без ORM.** `sqlx` + raw SQL, upsert через `ON DUPLICATE KEY UPDATE`.
    `INSERT IGNORE` — лише там, де очікується саме дублікат (P-047). Нові таблиці — лише міграцією;
-   міграції 000001–000025 не змінювати, а додавати нові.
+   міграції 000001–000026 не змінювати, а додавати нові.
 4. **Дані прив'язані до акаунта** (`credential_id`), а не до `(user_id, exchange)` (P-046).
 5. **Помилки — завжди вгору.** Handler логує і повертає HTTP-код; `Exec` без перевірки помилки
    не лишати (P-048). Panic — лише при старті.
@@ -197,7 +200,7 @@ APP_PORT=8082 go run ./cmd/trading
 APP_PORT=8083 go run ./cmd/analytics
 
 # Міграції
-go run ./cmd/migrate -cmd up          # 000001–000025 (+ backfill v4 між 000019 і 000020)
+go run ./cmd/migrate -cmd up          # 000001–000026 (+ backfill v4 між 000019 і 000020)
 go run ./cmd/migrate -cmd version
 go run ./cmd/migrate-data -report     # стан ручного розбору _migration_manual_review
 
@@ -229,5 +232,6 @@ cd frontend && npm run dev             # http://localhost:5173
 | `CORS_ORIGINS` | `http://localhost:3000,http://localhost:5173` | дозволені origin фронтенду (api-gateway, через кому) |
 | `SYNC_LIVE_INTERVAL` | `20s` | синк позицій і балансів для користувачів з відкритим WS |
 | `SYNC_DEEP_INTERVAL` | `15m` | повний синк усіх користувачів |
+| `PRICE_STREAMS` | `true` | WebSocket-потоки цін бірж у market-data; `false` — лише REST раз на 30 с |
 | `ANTHROPIC_API_KEY` | — | AI-порадник (без ключа ендпоінт повертає помилку) |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | — | сповіщення (без них вимкнено) |

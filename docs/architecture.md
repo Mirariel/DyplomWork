@@ -103,7 +103,8 @@ TradeTracker Go — мультибіржовий портфельний трек
 | Відповідальність | Деталі |
 |---|---|
 | Sync endpoints | `POST /api/sync/{full,positions,history}`, `GET /api/sync/prices` |
-| Price scheduler | Кожні 30 с: `UpdateAllAssets()` → MySQL + Redis, потім publish NATS `market.prices.updated` |
+| Price streams | `PriceStreamer`: WebSocket-тикери Binance (`!miniTicker@arr`), OKX і Bybit (підписка на символи з `markets`). REST-знімок при (пере)підключенні, оновлення щосекунди → Redis (TTL 30 с) → NATS `market.prices.updated` (не частіше 2 с). Вимикається `PRICE_STREAMS=false` |
+| Price scheduler | Кожні 30 с: `UpdateAllAssets()` → `markets.current_price`; якщо потоки впали, кеш протермінується і ціни знову йдуть з REST |
 | sync-live scheduler | Кожні 20 с (`SYNC_LIVE_INTERVAL`, configurable): `SyncPositions` + `SyncBalances` лише для юзерів з активним WS → publish `portfolio.synced`. 20 с = 3 виклики/хв на ключ (менше за 3.3/хв до уніфікації). |
 | sync-deep scheduler | Кожні 15 хв (configurable): `SyncAllUsers()` — повний синк усіх зареєстрованих юзерів → publish `portfolio.synced` |
 | NATS subscribe | `gateway.active-users` → оновлює локальний список активних user_id |
@@ -125,7 +126,8 @@ TradeTracker Go — мультибіржовий портфельний трек
 | DCA Bots | `POST/GET/Start/Stop/Delete /api/dca` |
 | Futures / spot trades | `GET /api/futures/positions`, `GET /api/spot-trades` (читання з БД) |
 | Smart-order scheduler | Кожні 30 с (fallback); миттєво при NATS `market.prices.updated` |
-| Grid-bot scheduler | Кожні 10 с |
+| Grid-bot scheduler | Такт 2 с (Exclusive). Бот іде на біржу раз на 10 с або одразу після події з потоку ордерів (`BotService.Wake`). Один запит відкритих ордерів на бота (`OpenOrdersLister`), `GetOrderStatus` — лише для ордерів, що зникли з книги |
+| Order streams | Кожні 30 с `OrderStreamManager.Sync`: приватний WS-потік ордерів (OKX, канал `orders`) на кожен ключ із запущеними ботами. Потік лише будить ботів; виконання обробляє тільки задача grid-bots |
 | Order-status scheduler | Кожні 20 с: статус відкритих ручних ордерів з біржі (`order-status`) |
 | DCA scheduler | Кожні 5 хв |
 | Metrics scheduler | Кожні 30 с: кількість активних ботів і смарт-ордерів |
@@ -163,7 +165,7 @@ type PricesMsg struct {
 
 | Роль | Дія |
 |---|---|
-| **Publisher** | `market-data` — кожні 30 с після оновлення Redis |
+| **Publisher** | `market-data` — після запису свіжих цін потоками (не частіше 2 с) і кожні 30 с з REST-задачі |
 | **Subscriber** | `trading` — викликає `CheckAndTrigger()` для smart orders |
 
 ### Топік `gateway.active-users`
@@ -371,7 +373,7 @@ if !ok {
 
 `PriceStorer` interface → swap memory↔Redis без змін у `PriceService`.
 
-- **market-data** пише до Redis (через `priceService.UpdateAllAssets()`)
+- **market-data** пише до Redis (потоки цін щосекунди, `priceService.UpdateAllAssets()` раз на 30 с)
 - **api-gateway WS** читає з Redis (через `priceService.GetLivePrices()`)
 - Shared Redis = ціни доступні обом без NATS для WS
 
