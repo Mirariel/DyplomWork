@@ -8,6 +8,7 @@ import (
 
 	"github.com/okochadmytro/tradetracker/internal/models"
 	"github.com/okochadmytro/tradetracker/internal/services/exchange"
+	"github.com/shopspring/decimal"
 )
 
 // BotService керує grid-ботами.
@@ -343,9 +344,10 @@ func (s *BotService) placeGrid(ctx context.Context, bot *models.Bot, g *models.B
 // calcLevels рівномірно розподіляє grids+1 цінових рівнів між low і high.
 func calcLevels(low, high float64, grids int) []float64 {
 	levels := make([]float64, grids+1)
-	step := (high - low) / float64(grids)
+	lo := decimal.NewFromFloat(low)
+	step := decimal.NewFromFloat(high).Sub(lo).Div(decimal.NewFromInt(int64(grids)))
 	for i := range levels {
-		levels[i] = math.Round((low+float64(i)*step)*1e8) / 1e8
+		levels[i] = lo.Add(step.Mul(decimal.NewFromInt(int64(i)))).Round(8).InexactFloat64()
 	}
 	return levels
 }
@@ -405,7 +407,8 @@ func gridProfit(g models.BotGrid, fillPrice, qty float64) float64 {
 	if g.Side != "sell" || g.EntryPrice == nil {
 		return 0
 	}
-	return math.Round((fillPrice-*g.EntryPrice)*qty*1e8) / 1e8
+	return decimal.NewFromFloat(fillPrice).Sub(decimal.NewFromFloat(*g.EntryPrice)).
+		Mul(decimal.NewFromFloat(qty)).Round(8).InexactFloat64()
 }
 
 // botOrderOf — прив'язка ордерів grid-бота в orders.

@@ -256,3 +256,21 @@ func TestBotService_GridLifecycle(t *testing.T) {
 		t.Error("stop must cancel open orders on the exchange")
 	}
 }
+
+func TestCalcLevels_Exact(t *testing.T) {
+	got := calcLevels(0.1, 0.4, 3)
+	want := []float64{0.1, 0.2, 0.3, 0.4} // float: 0.1+0.1 = 0.2, 0.1+0.2 = 0.30000000000000004
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("calcLevels = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestGridProfit_Exact(t *testing.T) {
+	entry := 0.1
+	g := models.BotGrid{Side: "sell", EntryPrice: &entry}
+	if got := gridProfit(g, 0.3, 3); got != 0.6 { // float: (0.3-0.1)*3 = 0.6000000000000001
+		t.Errorf("gridProfit = %v, want 0.6", got)
+	}
+}
