@@ -18,6 +18,10 @@ type AnalyticsService struct {
 	snapshots *models.SnapshotRepository
 	prices    *PriceService // nil → fallback to DB current_price
 	logger    *slog.Logger
+
+	// Довідник ідентичностей токенів для арбітражу (P-066); nil — лише за ціною.
+	tokenIDs     *models.TokenIdentityRepository
+	tokenIDCache tokenIDCache
 }
 
 func NewAnalyticsService(db *sqlx.DB, snapshots *models.SnapshotRepository, prices *PriceService, logger *slog.Logger) *AnalyticsService {
@@ -274,4 +278,10 @@ func (s *AnalyticsService) GetCoinPerformance(userID int64) ([]CoinPerformance, 
 		}
 	}
 	return rows, nil
+}
+
+// WithTokenIdentities підключає довідник ідентичностей токенів до арбітражу.
+func (s *AnalyticsService) WithTokenIdentities(repo *models.TokenIdentityRepository) *AnalyticsService {
+	s.tokenIDs = repo
+	return s
 }

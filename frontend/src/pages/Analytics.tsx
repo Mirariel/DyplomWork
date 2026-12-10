@@ -239,12 +239,32 @@ function ArbitrageSection() {
               ) : (
                 rows.map((opp) => (
                   <tr
-                    key={`${opp.symbol}-${opp.buy_exchange}-${opp.sell_exchange}`}
+                    key={`${opp.symbol}-${opp.coin_id ?? ''}-${opp.buy_exchange}-${opp.sell_exchange}`}
                     className={`border-b border-slate-700/50 hover:bg-slate-700/40 transition-colors ${opp.mismatch ? 'opacity-60' : ''}`}
                   >
                     <td className="px-4 py-3 font-medium text-white">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         {opp.symbol}
+                        {opp.coin_name && (
+                          <span className="text-xs text-slate-400 font-normal" title={opp.coin_id ? `CoinGecko: ${opp.coin_id}` : undefined}>
+                            {opp.coin_name}
+                          </span>
+                        )}
+                        {opp.verified ? (
+                          <span
+                            className="text-[10px] px-1.5 py-0.5 rounded bg-green-500/15 text-green-400 font-normal"
+                            title="The same token on both exchanges (CoinGecko id or contract address)"
+                          >
+                            verified
+                          </span>
+                        ) : !opp.mismatch && (
+                          <span
+                            className="text-[10px] px-1.5 py-0.5 rounded bg-yellow-500/15 text-yellow-400 font-normal"
+                            title="Token identity is unknown on at least one exchange: matched by price only"
+                          >
+                            by price
+                          </span>
+                        )}
                         {opp.mismatch && (
                           <span
                             className="text-[10px] px-1.5 py-0.5 rounded bg-red-500/15 text-red-400 font-normal"
@@ -261,6 +281,17 @@ function ArbitrageSection() {
                         >
                           price mismatch, skipped:{' '}
                           {opp.excluded.map((e) => `${e.exchange} (${fmtUsdPrice(e.price)})`).join(', ')}
+                        </div>
+                      )}
+                      {opp.other_tokens && opp.other_tokens.length > 0 && (
+                        <div
+                          className="text-[11px] text-slate-500 font-normal mt-0.5"
+                          title="Same ticker, different token: compared separately"
+                        >
+                          other {opp.symbol}:{' '}
+                          {opp.other_tokens
+                            .map((o) => `${o.coin_name || 'unknown token'} on ${o.exchanges.join(', ')}`)
+                            .join('; ')}
                         </div>
                       )}
                     </td>

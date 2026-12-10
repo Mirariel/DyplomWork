@@ -344,7 +344,7 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 - **SmartOrderService** — CheckAndTrigger: SL/TP/TrailingStop
 - **BotService** — Grid bot: Start/Stop/CheckBots
 - **DCAService** — CheckAndBuy: qty = amount_usd / live_price
-- **AnalyticsService** — snapshots, winrate, profit_factor, arbitrage scanner (`arbitrage.go`: ціни з кешу, групування цін проти збігів тікерів, P-065)
+- **AnalyticsService** — snapshots, winrate, profit_factor, arbitrage scanner (`arbitrage.go`: ціни з кешу, групування цін за `coin_id` / контрактом з довідника `token_identities`, P-065, P-066); **TokenIdentityService** — щодобове оновлення довідника з CoinGecko і довідників валют Gate / KuCoin (задача `token-identities`)
 
 ### 3. Exchange Adapters (services/exchange/)
 

@@ -187,6 +187,9 @@ services:
 
       # Живі ціни (потоки market-data) для арбітражу і знімків портфеля, lock задач
       REDIS_URL: redis:6379
+      # Необов'язковий demo-ключ CoinGecko — швидше оновлення довідника токенів
+      COINGECKO_API_KEY: ${COINGECKO_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on:
       migrate:
         condition: service_completed_successfully
