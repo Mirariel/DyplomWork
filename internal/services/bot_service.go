@@ -199,9 +199,13 @@ func (s *BotService) checkBot(ctx context.Context, bot models.Bot) {
 		s.logger.Error("bot: list open grids failed", "bot_id", bot.ID, "error", err)
 		return
 	}
+	stillOpen := s.openOrderIDs(ctx, &bot, creds, trader, openGrids)
 	for _, g := range openGrids {
 		if g.ExchangeOrderID == nil {
 			continue
+		}
+		if stillOpen != nil && stillOpen[*g.ExchangeOrderID] {
+			continue // ордер досі в книзі — перевіряти нічого
 		}
 		live, err := trader.GetOrderStatus(ctx, creds, exchange.CancelOrderRequest{
 			OrderID:  *g.ExchangeOrderID,
@@ -337,6 +341,33 @@ func (s *BotService) placeGrid(ctx context.Context, bot *models.Bot, g *models.B
 	s.logger.Info("bot: grid order placed",
 		"bot_id", bot.ID, "level", g.Level, "side", g.Side, "price", g.Price, "order_id", result.OrderID)
 	return true
+}
+
+// openOrderIDs — відкриті ордери символу одним запитом (якщо біржа вміє).
+// nil — список невідомий: тоді checkBot перевіряє кожен рівень окремо, як раніше.
+// Запит не робимо, якщо рівнів з ордерами менше двох — економії немає.
+func (s *BotService) openOrderIDs(ctx context.Context, bot *models.Bot, creds exchange.Credentials,
+	trader exchange.Trader, grids []models.BotGrid) map[string]bool {
+	lister, ok := trader.(exchange.OpenOrdersLister)
+	if !ok {
+		return nil
+	}
+	withOrder := 0
+	for _, g := range grids {
+		if g.ExchangeOrderID != nil {
+			withOrder++
+		}
+	}
+	if withOrder < 2 {
+		return nil
+	}
+	ids, err := lister.OpenOrderIDs(ctx, creds, bot.Symbol, exchange.OrderCategory(bot.Category))
+	if err != nil {
+		s.logger.Debug("bot: open orders list unavailable, checking one by one",
+			"bot_id", bot.ID, "error", err)
+		return nil
+	}
+	return ids
 }
 
 // ---- чисті функції сітки ----
