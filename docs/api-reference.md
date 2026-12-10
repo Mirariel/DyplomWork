@@ -596,22 +596,40 @@ Dollar-Cost Averaging: автоматична купівля активу за �
 ---
 
 ### GET /api/analytics/arbitrage?min_spread=0.5
-Арбітражні можливості між біржами.
+Арбітражні можливості між біржами (спотові пари до USDT, ціни з кешу market-data).
 
 | Параметр | Тип | За замовчуванням |
 |---|---|---|
 | min_spread | float | 0.5 (%) |
 
+Ціни символу групуються: біржі, чиї ціни відрізняються від сусідніх не більше ніж на 15%,
+вважаються одним токеном. Спред рахується всередині найбільшої групи, решта бірж іде в
+`excluded` (інший токен з тим самим тікером або замерзлий ринок). Якщо більшості немає,
+рядок повертається з `mismatch: true` у кінці списку (P-065).
+
 **Відповідь 200:**
 ```json
 [
   {
-    "symbol": "ETH",
-    "buy_exchange": "kraken",
-    "sell_exchange": "binance",
-    "buy_price": 3190.0,
-    "sell_price": 3210.0,
-    "spread_pct": 0.63
+    "symbol": "HFT",
+    "buy_exchange": "gate",
+    "buy_price": 0.002498,
+    "sell_exchange": "kucoin",
+    "sell_price": 0.00257,
+    "spread_usd": 0.000072,
+    "spread_pct": 2.88,
+    "mismatch": false,
+    "excluded": [{ "exchange": "binance", "price": 0.00711 }]
+  },
+  {
+    "symbol": "MA",
+    "buy_exchange": "gate",
+    "buy_price": 0.0000313,
+    "sell_exchange": "bybit",
+    "sell_price": 668.64,
+    "spread_usd": 668.64,
+    "spread_pct": 2136229931.95,
+    "mismatch": true
   }
 ]
 ```

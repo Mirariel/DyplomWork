@@ -9,6 +9,7 @@ import {
   ResponsiveContainer,
   CartesianGrid,
 } from 'recharts'
+import { fmtUsdPrice } from '../lib/format'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -69,7 +70,7 @@ function CustomTooltip({ active, payload, label }: {
     <div className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs shadow-lg">
       <p className="text-slate-400 mb-0.5">{label}</p>
       <p className="text-white font-semibold">
-        ${price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: price < 1 ? 6 : 2 })}
+        {fmtUsdPrice(price)}
       </p>
     </div>
   )
@@ -114,7 +115,7 @@ export default function PriceChart({
   const fmtY = (v: number) =>
     v >= 1000
       ? `$${(v / 1000).toFixed(1)}k`
-      : `$${v.toFixed(v < 1 ? 4 : 2)}`
+      : fmtUsdPrice(v)
 
   return (
     <div className="w-full flex flex-col gap-2">

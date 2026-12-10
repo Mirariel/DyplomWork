@@ -147,7 +147,7 @@ func (s *PriceStreamer) symbolsOn(snap map[string]float64) []string {
 }
 
 // apply кладе ціни з потоку в знімок біржі. Ключі — як у REST GetPrices
-// цієї біржі: OKX і Bybit дублюють символ з суфіксом USDT.
+// усіх бірж: і BTC, і BTCUSDT (арбітраж читає саме BTCUSDT).
 func (s *PriceStreamer) apply(name string, prices map[string]float64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -156,12 +156,9 @@ func (s *PriceStreamer) apply(name string, prices map[string]float64) {
 		snap = map[string]float64{}
 		s.snapshot[name] = snap
 	}
-	withSuffix := name != "binance"
 	for sym, p := range prices {
 		snap[sym] = p
-		if withSuffix {
-			snap[sym+"USDT"] = p
-		}
+		snap[sym+"USDT"] = p
 	}
 	s.dirty[name] = true
 }

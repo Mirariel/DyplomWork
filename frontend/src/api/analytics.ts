@@ -51,6 +51,10 @@ export interface ArbitrageOpportunity {
   sell_price: number
   spread_usd: number
   spread_pct: number
+  /** Ціни розходяться в рази без більшості — найімовірніше, різні токени з одним тікером */
+  mismatch: boolean
+  /** Біржі, де під цим тікером, судячи з ціни, інший токен (у спреді не враховані) */
+  excluded?: { exchange: string; price: number }[]
 }
 
 export const getSummary = (days = 0, exchange = '', from?: string, to?: string) =>

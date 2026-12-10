@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Play, Square, Trash2, ChevronDown, ChevronUp } from 'lucide-react'
 import AccountSelect, { useActiveCredentials, apiErrorMessage } from '../components/AccountSelect'
 import { createBot, listBots, getBot, startBot, stopBot, deleteBot, type CreateBotPayload, type Bot } from '../api'
-import { fmt$ } from '../lib/format'
+import { fmt$, fmtUsdPrice } from '../lib/format'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -244,7 +244,7 @@ function BotCard({ bot }: { bot: Bot }) {
           </div>
           <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400">
             <span>
-              Range: {fmt$(bot.price_low)} – {fmt$(bot.price_high)}
+              Range: {fmtUsdPrice(bot.price_low)} – {fmtUsdPrice(bot.price_high)}
             </span>
             <span>{bot.grids} grids</span>
             <span
@@ -334,7 +334,7 @@ function BotCard({ bot }: { bot: Bot }) {
                       className="border-b border-slate-700/50 hover:bg-slate-700/30 transition-colors"
                     >
                       <td className="px-4 py-2 text-slate-500">#{gl.level}</td>
-                      <td className="px-4 py-2 text-slate-300">{fmt$(gl.price)}</td>
+                      <td className="px-4 py-2 text-slate-300">{fmtUsdPrice(gl.price)}</td>
                       <td className="px-4 py-2">
                         <span
                           className={`px-1.5 py-0.5 rounded font-medium ${
@@ -347,7 +347,7 @@ function BotCard({ bot }: { bot: Bot }) {
                         </span>
                       </td>
                       <td className="px-4 py-2 text-slate-400">
-                        {gl.entry_price ? fmt$(gl.entry_price) : '—'}
+                        {gl.entry_price ? fmtUsdPrice(gl.entry_price) : '—'}
                       </td>
                       <td className="px-4 py-2 text-slate-400">
                         <span className="capitalize">{gl.status}</span>

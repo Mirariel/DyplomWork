@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { getSpotTrades, type SpotTrade } from '../../api'
-import { fmt$, fmtDateTime } from '../../lib/format'
+import { fmt$, fmtDateTime, fmtQty, fmtUsdPrice } from '../../lib/format'
 import { ALL, Spinner, SideBadge } from './shared'
 
 // ─── Spot Trades tab ─────────────────────────────────────────────────────────
@@ -45,11 +45,11 @@ export function SpotTradesTab({ selectedExchange }: { selectedExchange: string }
                   <td className="px-4 py-3 font-medium text-white">{t.symbol}</td>
                   <td className="px-4 py-3 text-slate-300 capitalize">{t.exchange}</td>
                   <td className="px-4 py-3"><SideBadge side={t.side} /></td>
-                  <td className="px-4 py-3 text-slate-300">{t.quantity}</td>
-                  <td className="px-4 py-3 text-slate-300">{fmt$(t.price)}</td>
+                  <td className="px-4 py-3 text-slate-300">{fmtQty(t.quantity)}</td>
+                  <td className="px-4 py-3 text-slate-300">{fmtUsdPrice(t.price)}</td>
                   <td className="px-4 py-3 text-slate-200 font-medium">{fmt$(t.quantity * t.price)}</td>
                   <td className="px-4 py-3 text-slate-400">
-                    {t.fee > 0 ? `${t.fee.toFixed(6)} ${t.fee_asset}` : '—'}
+                    {t.fee > 0 ? `${fmtQty(t.fee)} ${t.fee_asset}` : '—'}
                   </td>
                   <td className="px-4 py-3 text-slate-400 whitespace-nowrap">{fmtDateTime(t.traded_at)}</td>
                 </tr>

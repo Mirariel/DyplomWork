@@ -5,7 +5,7 @@ import { getHistory, updateHistoryComment, getSummary, type HistoryEntry } from 
 import StatsPanel from '../../components/StatsPanel'
 import Pagination from '../../components/Pagination'
 import { pageToOffset } from '../../lib/pagination'
-import { fmt$, fmtDate, parseLeverage, calcRR } from '../../lib/format'
+import { fmt$, fmtDate, fmtUsdPrice, parseLeverage, calcRR } from '../../lib/format'
 import { useAppliedFilter } from '../../lib/useAppliedFilter'
 import { Spinner, SideBadge, PnlCell, EditableComment } from './shared'
 
@@ -135,8 +135,8 @@ export function HistoryTab() {
                       {e.margin > 0 && <div className="text-xs text-slate-500 mt-0.5">{fmt$(e.margin)}</div>}
                     </td>
                     <td className="px-4 py-3 text-slate-300">{marginModeLabel}</td>
-                    <td className="px-4 py-3 text-slate-300">{fmt$(e.entry_price)}</td>
-                    <td className="px-4 py-3 text-slate-300">{fmt$(e.exit_price)}</td>
+                    <td className="px-4 py-3 text-slate-300">{fmtUsdPrice(e.entry_price)}</td>
+                    <td className="px-4 py-3 text-slate-300">{fmtUsdPrice(e.exit_price)}</td>
                     <td className="px-4 py-3"><PnlCell pnl={e.realized_pnl} margin={e.margin} /></td>
                     <td className="px-4 py-3 text-slate-300 whitespace-nowrap">{fmtDate(e.closed_at)}</td>
                     <td className="px-4 py-3">

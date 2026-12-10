@@ -1,4 +1,5 @@
 import type { AnyOrder } from '../types'
+import { priceInput } from '../../lib/format'
 
 export interface OkxOrderPayload {
   instId: string
@@ -193,7 +194,7 @@ export function toOkxPayload(order: AnyOrder): OkxRequest {
           pxLow: String(order.priceLow),
           pxHigh: String(order.priceHigh),
           szList: sizes.map(s => s.toFixed(8)).join(','),
-          pxList: prices.map(p => p.toFixed(2)).join(','),
+          pxList: prices.map(p => priceInput(p)).join(','), // toFixed(2) обнуляв дрібні ціни
           lever,
         },
       }

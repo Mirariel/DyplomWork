@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/okochadmytro/tradetracker/internal/app"
-	"github.com/okochadmytro/tradetracker/internal/cache"
 	"github.com/okochadmytro/tradetracker/internal/handlers"
 	"github.com/okochadmytro/tradetracker/internal/middleware"
 	"github.com/okochadmytro/tradetracker/internal/models"
@@ -26,15 +25,10 @@ func main() {
 	db := svc.ConnectDB()
 	defer db.Close()
 
-	// PriceService для live цін при розрахунку snapshots (читає з Redis якщо доступний)
-	var priceService *services.PriceService
+	// PriceService — живі ціни для snapshots і арбітражу: з Redis (туди їх пише
+	// market-data потоками щосекунди), без Redis — власний кеш у пам'яті з REST.
 	redisClient := svc.Redis()
-	if redisClient != nil {
-		priceService = services.NewPriceService(db, cache.NewRedisPriceStore(redisClient), logger)
-		logger.Info("analytics: price cache via Redis", "url", cfg.RedisURL)
-	} else {
-		logger.Info("analytics: no Redis — snapshots use DB current_price")
-	}
+	priceService := services.NewPriceService(db, svc.PriceStore(redisClient), logger)
 
 	snapshotRepo := models.NewSnapshotRepository(db)
 	analyticsService := services.NewAnalyticsService(db, snapshotRepo, priceService, logger)

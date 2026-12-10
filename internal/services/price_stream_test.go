@@ -23,8 +23,8 @@ func TestPriceStreamer_ApplyFlush(t *testing.T) {
 		t.Fatalf("okx cache = %v", okx)
 	}
 	bin, _ := store.Get("binance")
-	if bin["SOL"] != 150 || bin["BTC"] != 60010 || bin["SOLUSDT"] != 0 {
-		t.Fatalf("binance cache = %v (binance keys have no USDT suffix)", bin)
+	if bin["SOL"] != 150 || bin["BTC"] != 60010 || bin["SOLUSDT"] != 150 {
+		t.Fatalf("binance cache = %v (both BTC and BTCUSDT keys, like REST)", bin)
 	}
 	if flushed != 1 {
 		t.Fatalf("onFlush calls = %d", flushed)
