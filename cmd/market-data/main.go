@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -80,6 +81,24 @@ func main() {
 		return cp
 	}
 
+	// publishPrices — NATS-подія для trading (перевірка смарт-ордерів).
+	// Потоки цін викликають її щосекунди, тож шлемо не частіше pricesPublishMin.
+	const pricesPublishMin = 2 * time.Second
+	var lastPricesPublish atomic.Int64
+	publishPrices := func() {
+		now := time.Now()
+		if now.UnixNano()-lastPricesPublish.Load() < int64(pricesPublishMin) {
+			return
+		}
+		lastPricesPublish.Store(now.UnixNano())
+		if err := bus.Publish(natspkg.SubjPricesUpdated, natspkg.PricesMsg{
+			Prices: priceService.GetLivePrices(nil),
+			At:     now,
+		}); err != nil {
+			logger.Warn("nats: publish prices failed", "error", err)
+		}
+	}
+
 	// ── Scheduler ─────────────────────────────────────────────────────────────
 	sched := scheduler.New(logger).WithLocker(svc.Locker(redisClient), "market-data")
 	sched.Register(
@@ -91,14 +110,7 @@ func main() {
 					logger.Error("scheduler: update prices failed", "error", err)
 					return
 				}
-				// Publish NATS event so trading service knows prices are fresh
-				prices := priceService.GetLivePrices(nil)
-				if err := bus.Publish(natspkg.SubjPricesUpdated, natspkg.PricesMsg{
-					Prices: prices,
-					At:     time.Now(),
-				}); err != nil {
-					logger.Warn("nats: publish prices failed", "error", err)
-				}
+				publishPrices()
 			},
 		},
 		// sync-live: lightweight sync (positions + balances) for users with active WS
@@ -162,6 +174,13 @@ func main() {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	sched.Start(ctx)
+
+	// WebSocket-потоки цін: кеш оновлюється щосекунди замість раз на 30 с.
+	// REST-задача "prices" лишається — пише markets.current_price і підхоплює,
+	// якщо потоки впали (кеш протермінується через 30 с).
+	if cfg.PriceStreams {
+		go services.NewPriceStreamer(priceService, logger, publishPrices).Run(ctx)
+	}
 
 	// ── Fiber app ─────────────────────────────────────────────────────────────
 	srv := svc.NewFiber()

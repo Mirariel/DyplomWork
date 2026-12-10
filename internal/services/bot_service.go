@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"sync"
+	"time"
 
 	"github.com/okochadmytro/tradetracker/internal/models"
 	"github.com/okochadmytro/tradetracker/internal/services/exchange"
@@ -32,11 +34,23 @@ type BotService struct {
 	enc       *EncryptionService
 	exchanges map[string]exchange.Exchange
 	logger    *slog.Logger
+
+	// Розклад перевірок: бот іде на біржу раз на botCheckEvery або одразу,
+	// коли потік ордерів його акаунту повідомив про зміну (Wake).
+	wakeMu    sync.Mutex
+	lastCheck map[int64]time.Time // bot_id → остання перевірка
+	wokenAt   map[int64]time.Time // credential_id → остання подія ордера
 }
 
 const (
 	gridMaxAttempts   = 5  // спроб виставити ордер рівня
 	gridRetryAfterSec = 60 // пауза між спробами
+
+	// botCheckEvery — опитування біржі без подій потоку (як і раніше, 10 с).
+	// Сама задача grid-bots іде частіше (BotTickInterval), щоб підхоплювати Wake.
+	botCheckEvery = 10 * time.Second
+	// BotTickInterval — період задачі grid-bots у trading.
+	BotTickInterval = 2 * time.Second
 )
 
 func NewBotService(
@@ -53,7 +67,30 @@ func NewBotService(
 		enc:       enc,
 		exchanges: exchange.Registry(),
 		logger:    logger,
+		lastCheck: map[int64]time.Time{},
+		wokenAt:   map[int64]time.Time{},
 	}
+}
+
+// Wake — подія ордера на акаунті: боти цього ключа перевіряться на
+// найближчому такті grid-bots, не чекаючи botCheckEvery.
+func (s *BotService) Wake(credentialID int64) {
+	s.wakeMu.Lock()
+	s.wokenAt[credentialID] = time.Now()
+	s.wakeMu.Unlock()
+}
+
+// due — чи час перевіряти бота. Позначає перевірку, якщо так.
+func (s *BotService) due(bot models.Bot, now time.Time) bool {
+	s.wakeMu.Lock()
+	defer s.wakeMu.Unlock()
+	last := s.lastCheck[bot.ID]
+	woken := bot.CredentialID != nil && s.wokenAt[*bot.CredentialID].After(last)
+	if !woken && now.Sub(last) < botCheckEvery {
+		return false
+	}
+	s.lastCheck[bot.ID] = now
+	return true
 }
 
 // botTrader — розшифровані ключі акаунту бота і торговий адаптер його біржі.
@@ -171,6 +208,9 @@ func (s *BotService) CheckBots(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		default:
+		}
+		if !s.due(bot, time.Now()) {
+			continue
 		}
 		s.checkBot(ctx, bot)
 	}

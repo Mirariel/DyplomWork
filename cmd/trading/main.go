@@ -2,7 +2,8 @@
 //
 // Responsibilities:
 //   - REST handlers for portfolio / orders / smart-orders / bots / dca
-//   - Schedulers: smart-orders fallback (30 s), grid-bots (10 s), order-status (20 s),
+//   - Schedulers: smart-orders fallback (30 s), grid-bots (2 s tick, 10 s per bot or on order-stream event),
+//     order-streams (30 s), order-status (20 s),
 //     DCA (5 min), metrics (30 s)
 //     (portfolio snapshots belong to the analytics service)
 //   - Subscribes to NATS market.prices.updated → triggers smart-order checks
@@ -51,6 +52,7 @@ func main() {
 
 	smartOrderService := services.NewSmartOrderService(db, smartOrderRepo, orderRepo, portfolioRepo, priceService, enc, notifier, logger)
 	botService := services.NewBotService(botRepo, orderRepo, portfolioRepo, enc, logger)
+	orderStreams := services.NewOrderStreamManager(botService, logger)
 	dcaService := services.NewDCAService(dcaBotRepo, orderRepo, portfolioRepo, priceService, enc, notifier, logger)
 
 	syncService := services.NewSyncService(db, enc, logger)
@@ -105,10 +107,19 @@ func main() {
 
 	sched.Register(
 		scheduler.Job{
+			// Такт 2 с, але кожен бот іде на біржу раз на 10 с — або одразу
+			// після події з приватного потоку ордерів (OKX).
 			Name:      "grid-bots",
-			Interval:  10 * time.Second,
+			Interval:  services.BotTickInterval,
 			Fn:        botService.CheckBots,
 			Exclusive: true,
+		},
+		scheduler.Job{
+			// Приватні WS-потоки ордерів для ключів із запущеними ботами.
+			// Не Exclusive: потоки живуть у процесі, що їх відкрив.
+			Name:     "order-streams",
+			Interval: 30 * time.Second,
+			Fn:       func(context.Context) { orderStreams.Sync(ctx) },
 		},
 		scheduler.Job{
 			Name:      "order-status",
