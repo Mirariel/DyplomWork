@@ -145,10 +145,12 @@ func (h *BotHandler) Stop(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusBadRequest, "invalid id")
 	}
 
-	if err := h.botService.Stop(c.UserContext(), int64(id), userID); err != nil {
+	left, err := h.botService.Stop(c.UserContext(), int64(id), userID)
+	if err != nil {
 		return fail(c, fiber.StatusBadRequest, err.Error())
 	}
-	return c.JSON(fiber.Map{"status": "stopped", "id": id})
+	// orders_left > 0 — біржа ще не скасувала частину ордерів, бот повторює у фоні
+	return c.JSON(fiber.Map{"status": "stopped", "id": id, "orders_left": left})
 }
 
 // DELETE /api/bots/:id — видалити бота (тільки якщо stopped)
@@ -163,7 +165,7 @@ func (h *BotHandler) Delete(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusNotFound, "not found")
 	}
 	if err := h.bots.Delete(int64(id)); err != nil {
-		if errors.Is(err, models.ErrBotRunning) {
+		if errors.Is(err, models.ErrBotRunning) || errors.Is(err, models.ErrBotHasOrders) {
 			return fail(c, fiber.StatusConflict, err.Error())
 		}
 		return fail(c, fiber.StatusInternalServerError, "failed to delete bot")

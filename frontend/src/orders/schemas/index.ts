@@ -2,7 +2,6 @@ import { z } from 'zod'
 
 const side = z.enum(['buy', 'sell'])
 const marginMode = z.enum(['cross', 'isolated'])
-const triggerPxType = z.enum(['last', 'mark', 'index'])
 const distribution = z.enum(['flat', 'ascending', 'descending'])
 
 const baseFields = {
@@ -17,43 +16,86 @@ const futuresFields = {
   lever: z.number().int().min(1).max(125),
 }
 
+/** Порожнє числове поле — це NaN (valueAsNumber), а не помилка. */
+const optionalPrice = z.preprocess(
+  (v) => (typeof v === 'number' && Number.isNaN(v) ? undefined : v),
+  z.number().positive('Price must be > 0').optional(),
+)
+
+const size = {
+  sz: z.number().positive('Size must be > 0'),
+  sizeMode: z.enum(['abs', 'pct']).optional(),
+}
+
+const protection = { tpPx: optionalPrice, slPx: optionalPrice }
+
+interface ProtectionValues { tpPx?: number; slPx?: number }
+
+/** TP і SL на правильних боках. side — сторона ордера, що ЗАКРИВАЄ позицію. */
+function checkProtection(v: ProtectionValues, side: 'buy' | 'sell', entry: number | undefined, ctx: z.RefinementCtx) {
+  const issue = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message })
+  if (v.tpPx === undefined && v.slPx === undefined) {
+    issue('tpPx', 'Set TP or SL')
+    return
+  }
+  const dir = side === 'sell' ? 1 : -1 // long: TP вище, SL нижче
+  const word = (up: boolean) => (up ? 'above' : 'below')
+  if (v.tpPx !== undefined && v.slPx !== undefined && (v.tpPx - v.slPx) * dir <= 0) {
+    issue('tpPx', `TP must be ${word(dir > 0)} SL`)
+    return
+  }
+  if (entry === undefined || !(entry > 0)) return
+  if (v.tpPx !== undefined && (v.tpPx - entry) * dir <= 0) issue('tpPx', `TP must be ${word(dir > 0)} the price`)
+  if (v.slPx !== undefined && (v.slPx - entry) * dir >= 0) issue('slPx', `SL must be ${word(dir < 0)} the price`)
+}
+
+interface RegularValues extends ProtectionValues {
+  side: 'buy' | 'sell'
+  category: string
+  sz: number
+  sizeMode?: 'abs' | 'pct'
+  reduceOnly?: boolean
+  attachTpSl?: boolean
+  px?: number
+}
+
+function checkRegular(v: RegularValues, ctx: z.RefinementCtx) {
+  if (v.sizeMode === 'pct' && v.sz > 100) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['sz'], message: 'Max 100%' })
+  }
+  if (v.attachTpSl && !(v.category === 'futures' && v.reduceOnly)) {
+    checkProtection(v, v.side === 'buy' ? 'sell' : 'buy', v.px, ctx)
+  }
+}
+
 export const limitSchema = z.object({
   ordType: z.literal('limit'),
   ...baseFields,
   ...futuresFields,
+  ...size,
+  ...protection,
   px: z.number().positive('Price must be > 0'),
-  sz: z.number().positive('Size must be > 0'),
   reduceOnly: z.boolean().optional(),
   attachTpSl: z.boolean().optional(),
-})
+}).superRefine(checkRegular)
 
 export const marketSchema = z.object({
   ordType: z.literal('market'),
   ...baseFields,
   ...futuresFields,
-  sz: z.number().positive('Size must be > 0'),
+  ...size,
+  ...protection,
   reduceOnly: z.boolean().optional(),
-})
+  attachTpSl: z.boolean().optional(),
+}).superRefine(checkRegular)
 
 export const tpslSchema = z.object({
   ordType: z.literal('tpsl'),
   ...baseFields,
-  sz: z.number().positive('Size must be > 0'),
-  closeFraction: z.number().min(0).max(1).optional(),
-  tp: z.object({
-    tpTriggerPx: z.number().positive(),
-    tpOrdPx: z.union([z.number().positive(), z.literal(-1)]),
-    tpTriggerPxType: triggerPxType,
-  }).optional(),
-  sl: z.object({
-    slTriggerPx: z.number().positive(),
-    slOrdPx: z.union([z.number().positive(), z.literal(-1)]),
-    slTriggerPxType: triggerPxType,
-  }).optional(),
-}).refine(
-  (data) => data.tp !== undefined || data.sl !== undefined,
-  { message: 'At least one of TP or SL must be set' },
-)
+  tdMode: marginMode.optional(),
+  ...size,
+  ...protection,
+}).superRefine((v, ctx) => checkProtection(v, v.side, undefined, ctx))
 
 export const chaseSchema = z.object({
   ordType: z.literal('chase'),
@@ -84,28 +126,18 @@ export const trailingStopSchema = z.object({
   ordType: z.literal('trailing_stop'),
   ...baseFields,
   ...futuresFields,
-  sz: z.number().positive('Size must be > 0'),
-  activePx: z.number().positive().optional(),
-  callbackMode: z.enum(['ratio', 'spread']),
-  callbackRatio: z.number().min(0.01).max(50).optional(),
-  callbackSpread: z.number().positive().optional(),
+  ...size,
+  callbackRatio: z.number({ invalid_type_error: 'Callback required' }).min(0.01, 'Min 0.01%').max(50, 'Max 50%'),
   reduceOnly: z.boolean().optional(),
-}).refine(
-  (data) => {
-    if (data.callbackMode === 'ratio') return data.callbackRatio !== undefined && data.callbackRatio > 0
-    return data.callbackSpread !== undefined && data.callbackSpread > 0
-  },
-  { message: 'Callback value required', path: ['callbackRatio'] },
-)
+})
 
 export const triggerSchema = z.object({
   ordType: z.literal('trigger'),
   ...baseFields,
   ...futuresFields,
-  sz: z.number().positive('Size must be > 0'),
+  ...size,
   triggerPx: z.number().positive('Trigger price must be > 0'),
-  triggerPxType: triggerPxType,
-  orderPx: z.union([z.number().positive(), z.literal(-1)]),
+  triggerDirection: z.enum(['up', 'down']),
   reduceOnly: z.boolean().optional(),
 })
 

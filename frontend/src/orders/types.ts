@@ -131,6 +131,9 @@ export type AnyOrder =
 
 export type OrderType = AnyOrder['ordType']
 
+/** Типи, які сервер справді виконує. Chase, Advanced Limit і Scaled — ще ні. */
+export type AvailableOrderType = 'limit' | 'market' | 'tpsl' | 'trailing_stop' | 'trigger'
+
 // Sub-order preview for scaled orders
 export interface SubOrderPreview {
   price: number

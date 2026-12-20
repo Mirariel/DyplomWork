@@ -31,6 +31,10 @@ export interface PlaceOrderPayload {
   quantity?: number
   amount_pct?: number
   price?: number
+  margin_mode?: 'cross' | 'isolated'
+  reduce_only?: boolean
+  take_profit?: number
+  stop_loss?: number
 }
 
 export interface SmartOrder {
@@ -46,6 +50,7 @@ export interface SmartOrder {
   type: string // stop_loss | take_profit | trailing_stop (поле бекенду — "type")
   trigger_price: number
   callback_rate: number
+  order_id?: number // прикріплений TP/SL: вмикається після виконання цього ордера
   status: string
   created_at: string
   updated_at: string
@@ -58,9 +63,13 @@ export interface CreateSmartOrderPayload {
   category: string
   leverage?: string
   quantity: number
-  type: string // stop_loss | take_profit | trailing_stop (поле бекенду — "type")
+  type: string // stop_loss | take_profit | trailing_stop | tp_sl
   trigger_price?: number
   callback_rate?: number
+  take_profit?: number // лише tp_sl
+  stop_loss?: number
+  margin_mode?: 'cross' | 'isolated'
+  reduce_only?: boolean
 }
 
 export interface CredentialGroup {
@@ -89,7 +98,7 @@ export const cancelOrder = (id: number) =>
   api.delete(`/orders/${id}`).then((r) => r.data)
 
 export const createSmartOrder = (data: CreateSmartOrderPayload) =>
-  api.post<SmartOrder>('/smart-orders', data).then((r) => r.data)
+  api.post<unknown>('/smart-orders', data).then((r) => r.data)
 
 export const listSmartOrders = () =>
   api.get<SmartOrder[]>('/smart-orders').then((r) => r.data)

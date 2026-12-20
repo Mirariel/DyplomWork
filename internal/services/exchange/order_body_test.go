@@ -85,3 +85,32 @@ func TestOrderBody_QuoteAmountIgnored(t *testing.T) {
 		}
 	}
 }
+
+// Reduce Only і режим маржі мають дійти до біржі — лише для futures.
+func TestOrderBody_ReduceOnlyAndMargin(t *testing.T) {
+	r := PlaceOrderRequest{Symbol: "BTC", Side: OrderSideSell, Type: OrderTypeMarket, Category: OrderCategoryFutures,
+		Quantity: 1, ReduceOnly: true, MarginMode: MarginIsolated}
+	if bp := binanceOrderParams(r); bp.Get("reduceOnly") != "true" {
+		t.Errorf("binance: %v", bp)
+	}
+	if ob := okxOrderBody(r); ob["reduceOnly"] != "true" || ob["tdMode"] != "isolated" {
+		t.Errorf("okx: %v", ob)
+	}
+	if bb := bybitOrderBody(r); bb["reduceOnly"] != true {
+		t.Errorf("bybit: %v", bb)
+	}
+	if r.needsMarginSetup() {
+		t.Error("a closing order must not change leverage")
+	}
+
+	r.Category = OrderCategorySpot
+	if bp := binanceOrderParams(r); bp.Has("reduceOnly") {
+		t.Errorf("binance spot: %v", bp)
+	}
+	if ob := okxOrderBody(r); ob["reduceOnly"] != "" || ob["tdMode"] != "cash" {
+		t.Errorf("okx spot: %v", ob)
+	}
+	if bb := bybitOrderBody(r); bb["reduceOnly"] != nil {
+		t.Errorf("bybit spot: %v", bb)
+	}
+}

@@ -35,16 +35,22 @@ docker compose up --build -d
 |---|---|---|
 | Frontend (React/nginx) | http://localhost:3000 | SPA |
 | api-gateway | http://localhost:8080 | JWT, WS, reverse-proxy |
-| market-data | http://localhost:8081 | ціни, синк |
-| trading | http://localhost:8082 | ордери, боти |
-| analytics | http://localhost:8083 | статистика |
+| market-data, trading, analytics | лише в мережі Docker | назовні не відкриті, доступ через api-gateway |
 | NATS monitoring | http://localhost:8222 | message bus UI |
 | Prometheus | http://localhost:9090 | метрики (4 targets) |
 | Grafana | http://localhost:3001 | dashboard (admin/admin) |
 | MySQL | localhost:3306 | |
 | Redis | localhost:6379 | |
 
-Міграції 000001–000026 застосовуються автоматично (одноразовий контейнер `migrate`), разом з
+Назовні (з інших комп'ютерів) доступні лише 3000 і 8080. БД, Redis, NATS, Prometheus і Grafana
+прив'язані до `127.0.0.1`. Внутрішні сервіси довіряють заголовку `X-Internal-User-ID`, тому їхні
+порти публікувати не можна (P-067). Перевірити внутрішній сервіс:
+`docker compose exec trading wget -qO- http://localhost:8082/health`.
+
+> Застосунок працює по HTTP. Для публічного сервера поставте перед ним reverse-proxy з HTTPS
+> (Caddy, nginx + Let's Encrypt) і закрийте 3000 та 8080 фаєрволом.
+
+Міграції 000001–000028 застосовуються автоматично (одноразовий контейнер `migrate`), разом з
 Go-backfill схеми v4 між 000019 і 000020. Ручні кроки `migrations/manual/` не застосовуються.
 
 ```bash
@@ -127,7 +133,7 @@ make migrate-up
 ### 4. Запуск сервісів
 
 ```bash
-# Запуск всіх 4 мікросервісів одночасно (різні термінали)
+# Запуск всіх 4 сервісів одночасно (різні термінали)
 APP_PORT=8080 NATS_URL=nats://localhost:4222 MARKET_DATA_URL=http://localhost:8081 TRADING_URL=http://localhost:8082 ANALYTICS_URL=http://localhost:8083 go run ./cmd/api-gateway/...
 APP_PORT=8081 NATS_URL=nats://localhost:4222 go run ./cmd/market-data/...
 APP_PORT=8082 NATS_URL=nats://localhost:4222 go run ./cmd/trading/...

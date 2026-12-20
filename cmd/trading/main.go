@@ -51,12 +51,13 @@ func main() {
 	priceService := services.NewPriceService(db, priceStore, logger)
 
 	smartOrderService := services.NewSmartOrderService(db, smartOrderRepo, orderRepo, portfolioRepo, priceService, enc, notifier, logger)
-	botService := services.NewBotService(botRepo, orderRepo, portfolioRepo, enc, logger)
+	botService := services.NewBotService(botRepo, orderRepo, portfolioRepo, enc, logger).WithNotifier(notifier)
 	orderStreams := services.NewOrderStreamManager(botService, logger)
 	dcaService := services.NewDCAService(dcaBotRepo, orderRepo, portfolioRepo, priceService, enc, notifier, logger)
 
 	syncService := services.NewSyncService(db, enc, logger)
-	orderStatusService := services.NewOrderStatusService(orderRepo, portfolioRepo, enc, logger)
+	orderStatusService := services.NewOrderStatusService(orderRepo, smartOrderRepo, dcaBotRepo, portfolioRepo, enc, logger)
+	orderService := services.NewOrderService(orderRepo, smartOrderRepo, portfolioRepo, priceService, enc, logger)
 
 	// Контекст сервісу: скасовується при зупинці (svc.Run) і перериває фонові
 	// задачі та їхні запити до бірж.
@@ -69,8 +70,8 @@ func main() {
 			logger.Error("auto-discovery: positions sync failed", "user_id", userID, "error", err)
 		}
 	})
-	orderHandler := handlers.NewOrderHandler(orderRepo, portfolioRepo, enc, logger)
-	smartOrderHandler := handlers.NewSmartOrderHandler(smartOrderRepo, portfolioRepo, enc)
+	orderHandler := handlers.NewOrderHandler(orderRepo, orderService, portfolioRepo, enc, logger)
+	smartOrderHandler := handlers.NewSmartOrderHandler(smartOrderRepo, portfolioRepo, priceService)
 	botHandler := handlers.NewBotHandler(botRepo, botService, priceService)
 	dcaHandler := handlers.NewDCAHandler(dcaBotRepo, dcaService)
 	futuresHandler := handlers.NewFuturesHandler(portfolioRepo)
@@ -124,7 +125,7 @@ func main() {
 		scheduler.Job{
 			Name:      "order-status",
 			Interval:  20 * time.Second,
-			Fn:        orderStatusService.RefreshOpen,
+			Fn:        orderStatusService.Run,
 			Exclusive: true,
 		},
 		scheduler.Job{

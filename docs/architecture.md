@@ -3,12 +3,15 @@
 ## Загальний огляд
 
 TradeTracker Go — мультибіржовий портфельний трекер з торговими ботами, smart orders та аналітикою.
-Архітектура: **4 мікросервіси** на Go + Fiber v2, з'єднані через HTTP reverse-proxy (api-gateway)
+Архітектура: **4 сервіси зі спільною базою даних** на Go + Fiber v2, з'єднані через HTTP reverse-proxy (api-gateway)
 і NATS message bus для асинхронних подій. Frontend: React 18 + Vite + TypeScript + Tailwind.
 
 ---
 
-## Топологія мікросервісів
+> Це не мікросервіси в строгому сенсі: процеси розгортаються окремо, але ділять одну БД і пакети
+> `internal/`.
+
+## Топологія сервісів
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
@@ -492,11 +495,11 @@ const Dashboard = lazy(() => import('./pages/Dashboard'))  // окремий chu
 |---|---|---|
 | frontend | 3000 | React SPA (nginx) |
 | api-gateway | 8080 | Єдина публічна точка API + WS |
-| market-data | 8081 | Внутрішній (sync endpoints) |
-| trading | 8082 | Внутрішній (all trading) |
-| analytics | 8083 | Внутрішній (stats) |
-| db (MySQL) | 3306 | |
-| redis | 6379 | |
-| nats | 4222, 8222 | 4222 — клієнти; 8222 — HTTP monitoring |
-| prometheus | 9090 | |
-| grafana | 3001 | admin/admin |
+| market-data | — | 8081 лише в мережі Docker (sync endpoints) |
+| trading | — | 8082 лише в мережі Docker (all trading) |
+| analytics | — | 8083 лише в мережі Docker (stats) |
+| db (MySQL) | 127.0.0.1:3306 | |
+| redis | 127.0.0.1:6379 | |
+| nats | 127.0.0.1:4222, 8222 | 4222 — клієнти; 8222 — HTTP monitoring |
+| prometheus | 127.0.0.1:9090 | |
+| grafana | 127.0.0.1:3001 | admin/admin |

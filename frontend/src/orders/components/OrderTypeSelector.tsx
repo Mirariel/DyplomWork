@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { X, Check, TrendingUp, TrendingDown, Activity, Target, ChevronDown, Zap, BarChart2, Layers } from 'lucide-react'
-import type { OrderType } from '../types'
+import { X, Check, TrendingUp, TrendingDown, Target, ChevronDown, Zap, BarChart2 } from 'lucide-react'
+import type { AvailableOrderType } from '../types'
 
 interface TypeMeta {
-  type: OrderType
+  type: AvailableOrderType
   icon: React.ReactNode
   label: string
   desc: string
@@ -13,17 +13,14 @@ interface TypeMeta {
 const ORDER_TYPES: TypeMeta[] = [
   { type: 'limit', icon: <TrendingUp size={18} />, label: 'Limit', desc: 'Buy/sell at specified price or better', group: 'basic' },
   { type: 'market', icon: <Zap size={18} />, label: 'Market', desc: 'Immediate execution at best available price', group: 'basic' },
-  { type: 'tpsl', icon: <Target size={18} />, label: 'TP/SL', desc: 'Auto-place order when target price is reached (OCO)', group: 'basic' },
-  { type: 'chase', icon: <Activity size={18} />, label: 'Chase', desc: 'Limit order that tracks best bid/ask automatically', group: 'advanced' },
-  { type: 'advanced_limit', icon: <TrendingUp size={18} />, label: 'Advanced Limit', desc: 'Limit order with Post-Only / FOK / IOC execution', group: 'advanced' },
+  { type: 'tpsl', icon: <Target size={18} />, label: 'TP/SL', desc: 'Close a position at a target price or a loss limit', group: 'basic' },
   { type: 'trailing_stop', icon: <TrendingDown size={18} />, label: 'Trailing Stop', desc: 'Market order when price pulls back by callback amount', group: 'advanced' },
-  { type: 'trigger', icon: <ChevronDown size={18} />, label: 'Trigger', desc: 'Place limit or market order when trigger price hit', group: 'advanced' },
-  { type: 'scaled', icon: <Layers size={18} />, label: 'Scaled (TWAP)', desc: 'Place multiple limit sub-orders across a price range', group: 'advanced' },
+  { type: 'trigger', icon: <ChevronDown size={18} />, label: 'Trigger', desc: 'Market order when the price reaches the trigger', group: 'advanced' },
 ]
 
 interface Props {
-  value: OrderType
-  onChange: (t: OrderType) => void
+  value: AvailableOrderType
+  onChange: (t: AvailableOrderType) => void
 }
 
 export function OrderTypeSelector({ value, onChange }: Props) {

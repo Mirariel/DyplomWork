@@ -2,6 +2,7 @@ package models
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -42,6 +43,7 @@ type BotGrid struct {
 	EntryPrice      *float64   `db:"entry_price"       json:"entry_price,omitempty"` // sell: ціна купівлі, з якої він виставлений
 	Side            string     `db:"side"              json:"side"`
 	ExchangeOrderID *string    `db:"exchange_order_id" json:"exchange_order_id,omitempty"`
+	ClientOrderID   *string    `db:"client_order_id"   json:"-"` // спроба, на яку біржа ще не відповіла (pending)
 	Status          string     `db:"status"            json:"status"`
 	Attempts        int        `db:"attempts"          json:"attempts"`
 	LastError       *string    `db:"last_error"        json:"last_error,omitempty"`
@@ -61,7 +63,7 @@ const gridBotSelect = `
 	JOIN markets m          ON m.id = b.market_id
 	WHERE b.deleted_at IS NULL`
 
-const botGridColumns = `id, bot_id, level, price, entry_price, side, exchange_order_id, status, attempts, last_error, filled_at, created_at, updated_at`
+const botGridColumns = `id, bot_id, level, price, entry_price, side, exchange_order_id, client_order_id, status, attempts, last_error, filled_at, created_at, updated_at`
 
 // BotRepository — DB-операції для grid-ботів.
 type BotRepository struct {
@@ -157,21 +159,24 @@ func (r *BotRepository) AddProfit(id int64, profit float64) error {
 // CreateGrids зберігає рівні сітки (batch insert).
 func (r *BotRepository) CreateGrids(grids []BotGrid) error {
 	for i := range grids {
-		res, err := r.db.Exec(`
-			INSERT INTO bot_grids (bot_id, level, price, entry_price, side, exchange_order_id, status)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			grids[i].BotID, grids[i].Level, grids[i].Price, grids[i].EntryPrice,
-			grids[i].Side, grids[i].ExchangeOrderID, grids[i].Status,
-		)
-		if err != nil {
+		if err := insertGrid(r.db, &grids[i]); err != nil {
 			return err
-		}
-		id, err := res.LastInsertId()
-		if err == nil && id > 0 {
-			grids[i].ID = id
 		}
 	}
 	return nil
+}
+
+func insertGrid(db execer, g *BotGrid) error {
+	res, err := db.Exec(`
+		INSERT INTO bot_grids (bot_id, level, price, entry_price, side, exchange_order_id, status)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		g.BotID, g.Level, g.Price, g.EntryPrice, g.Side, g.ExchangeOrderID, g.Status,
+	)
+	if err != nil {
+		return err
+	}
+	g.ID, err = res.LastInsertId()
+	return err
 }
 
 // ListOpenGrids повертає рівні сітки зі статусом 'open'.
@@ -181,6 +186,26 @@ func (r *BotRepository) ListOpenGrids(botID int64) ([]BotGrid, error) {
 		"SELECT "+botGridColumns+" FROM bot_grids WHERE bot_id = ? AND status = 'open' ORDER BY level",
 		botID)
 	return grids, err
+}
+
+// ListLiveGrids — рівні, ордери яких можуть стояти на біржі: open або pending зі
+// спробою без відповіді (client_order_id).
+func (r *BotRepository) ListLiveGrids(botID int64) ([]BotGrid, error) {
+	grids := make([]BotGrid, 0)
+	err := r.db.Select(&grids,
+		"SELECT "+botGridColumns+" FROM bot_grids WHERE bot_id = ? AND"+liveGridCond+" ORDER BY level",
+		botID)
+	return grids, err
+}
+
+const liveGridCond = ` (status = 'open' OR (status = 'pending' AND client_order_id IS NOT NULL))`
+
+// ListStoppedWithOrders — зупинені боти, чиї ордери біржа ще не скасувала.
+func (r *BotRepository) ListStoppedWithOrders() ([]Bot, error) {
+	var bots []Bot
+	err := r.db.Select(&bots, gridBotSelect+` AND b.status = 'stopped'
+		AND EXISTS (SELECT 1 FROM bot_grids WHERE bot_id = b.id AND`+liveGridCond+`)`)
+	return bots, err
 }
 
 // ListAllGrids повертає всі рівні сітки бота.
@@ -203,6 +228,73 @@ func (r *BotRepository) UpdateGrid(id int64, exchangeOrderID, status string) err
 	return err
 }
 
+// FillGrid — рівень виконано: статус, прибуток і зустрічний рівень (nil — немає)
+// записуються разом, щоб збій між ними не загубив зустрічний ордер.
+func (r *BotRepository) FillGrid(g BotGrid, profit float64, counter *BotGrid) error {
+	tx, err := r.db.Beginx()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	res, err := tx.Exec(`
+		UPDATE bot_grids SET status = 'filled', filled_at = NOW() WHERE id = ? AND status <> 'filled'`, g.ID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return fmt.Errorf("grid %d is already filled", g.ID)
+	}
+	if profit != 0 {
+		if _, err := tx.Exec("UPDATE bots SET total_profit = total_profit + ? WHERE id = ?", profit, g.BotID); err != nil {
+			return err
+		}
+	}
+	if counter != nil {
+		if err := insertGrid(tx, counter); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// SetGridClientID запам'ятовує id спроби ДО запиту на біржу.
+func (r *BotRepository) SetGridClientID(id int64, clientOrderID string) error {
+	_, err := r.db.Exec("UPDATE bot_grids SET client_order_id = ?, updated_at = NOW() WHERE id = ?", clientOrderID, id)
+	return err
+}
+
+// DelayGrid відкладає рівень без втрати спроби: біржа недоступна, а не відмовила.
+// keepClientID — ордер міг дійти, наступного разу спершу шукаємо його.
+func (r *BotRepository) DelayGrid(id int64, errMsg string, keepClientID bool) error {
+	_, err := r.db.Exec(`
+		UPDATE bot_grids SET last_error = ?, updated_at = NOW(), client_order_id = IF(?, client_order_id, NULL)
+		WHERE id = ?`, cutError(errMsg), keepClientID, id)
+	return err
+}
+
+// ClearLostAttempt забуває спробу, якої біржа не знає, якщо від неї минуло
+// щонайменше minAgeSec. false — ще зарано.
+func (r *BotRepository) ClearLostAttempt(id int64, minAgeSec int) (bool, error) {
+	res, err := r.db.Exec(`
+		UPDATE bot_grids SET client_order_id = NULL
+		WHERE id = ? AND status = 'pending' AND updated_at <= NOW() - INTERVAL ? SECOND`, id, minAgeSec)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// cutError вміщує текст помилки в last_error VARCHAR(500), не розрізаючи символ.
+func cutError(msg string) string {
+	if r := []rune(msg); len(r) > 500 {
+		return string(r[:500])
+	}
+	return msg
+}
+
 // ListRetryGrids — рівні в статусі pending (ордер не виставлено), остання спроба
 // яких була щонайменше retryAfterSec секунд тому.
 func (r *BotRepository) ListRetryGrids(botID int64, retryAfterSec int) ([]BotGrid, error) {
@@ -217,12 +309,9 @@ func (r *BotRepository) ListRetryGrids(botID int64, retryAfterSec int) ([]BotGri
 
 // MarkGridAttemptFailed — спроба виставити ордер рівня не вдалася.
 func (r *BotRepository) MarkGridAttemptFailed(id int64, errMsg string) error {
-	if len(errMsg) > 500 {
-		errMsg = errMsg[:500]
-	}
 	_, err := r.db.Exec(
-		"UPDATE bot_grids SET attempts = attempts + 1, last_error = ?, updated_at = NOW() WHERE id = ?",
-		errMsg, id)
+		"UPDATE bot_grids SET attempts = attempts + 1, last_error = ?, client_order_id = NULL, updated_at = NOW() WHERE id = ?",
+		cutError(errMsg), id)
 	return err
 }
 
@@ -232,12 +321,13 @@ func (r *BotRepository) SetGridStatus(id int64, status string) error {
 	return err
 }
 
-// HasActiveGrid — чи є на рівні ордер, що чекає (pending) або висить на біржі (open).
-func (r *BotRepository) HasActiveGrid(botID int64, level int) (bool, error) {
+// HasActiveGrid — чи є на рівні інший (не exceptID) ордер, що чекає (pending) або
+// висить на біржі (open).
+func (r *BotRepository) HasActiveGrid(botID int64, level int, exceptID int64) (bool, error) {
 	var n int
 	err := r.db.Get(&n,
-		"SELECT COUNT(*) FROM bot_grids WHERE bot_id = ? AND level = ? AND status IN ('pending','open')",
-		botID, level)
+		"SELECT COUNT(*) FROM bot_grids WHERE bot_id = ? AND level = ? AND id <> ? AND status IN ('pending','open')",
+		botID, level, exceptID)
 	return n > 0, err
 }
 
@@ -248,7 +338,16 @@ func (r *BotRepository) SetErrorMessage(id int64, msg *string) error {
 	return err
 }
 
-// CancelAllGrids скасовує всі open рівні сітки.
+// CancelUnplacedGrids скасовує рівні, ордерів яких на біржі точно немає.
+func (r *BotRepository) CancelUnplacedGrids(botID int64) error {
+	_, err := r.db.Exec(
+		"UPDATE bot_grids SET status = 'cancelled' WHERE bot_id = ? AND status = 'pending' AND client_order_id IS NULL",
+		botID)
+	return err
+}
+
+// CancelAllGrids позначає скасованими всі рівні. Лише коли біржу вже не спитати
+// (ключ видалено): ордери при цьому можуть лишитися живими.
 func (r *BotRepository) CancelAllGrids(botID int64) error {
 	_, err := r.db.Exec(
 		"UPDATE bot_grids SET status = 'cancelled' WHERE bot_id = ? AND status IN ('pending','open')",
@@ -262,8 +361,12 @@ func (r *BotRepository) ResolveCredential(userID int64, exchange string, request
 	return ResolveCredentialID(r.db, userID, exchange, requested)
 }
 
-// ErrBotRunning — запущеного бота не можна видалити: спершу Stop.
-var ErrBotRunning = errors.New("stop the bot before deleting")
+var (
+	// ErrBotRunning — запущеного бота (або бота з помилкою) спершу треба зупинити.
+	ErrBotRunning = errors.New("stop the bot before deleting")
+	// ErrBotHasOrders — біржа ще не скасувала ордери зупиненого бота.
+	ErrBotHasOrders = errors.New("the bot still has orders on the exchange, try again when they are cancelled")
+)
 
 // Delete позначає бота видаленим (deleted_at). Ордери бота лишаються в історії
 // (orders.bot_id), рівні й конфіг теж — бот лише зникає зі списків і вибірок.
@@ -272,7 +375,8 @@ func (r *BotRepository) Delete(id int64) error { return deleteBot(r.db, id) }
 func deleteBot(db *sqlx.DB, id int64) error {
 	res, err := db.Exec(`
 		UPDATE bots SET deleted_at = NOW()
-		WHERE id = ? AND deleted_at IS NULL AND status <> 'running'`, id)
+		WHERE id = ? AND deleted_at IS NULL AND status = 'stopped'
+		  AND NOT EXISTS (SELECT 1 FROM bot_grids WHERE bot_id = bots.id AND`+liveGridCond+`)`, id)
 	if err != nil {
 		return err
 	}
@@ -284,6 +388,9 @@ func deleteBot(db *sqlx.DB, id int64) error {
 	var status string
 	if err := db.Get(&status, `SELECT status FROM bots WHERE id = ? AND deleted_at IS NULL`, id); err != nil {
 		return err // sql.ErrNoRows — вже видалений або не існує
+	}
+	if status == "stopped" {
+		return ErrBotHasOrders
 	}
 	return ErrBotRunning
 }

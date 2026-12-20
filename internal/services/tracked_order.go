@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/okochadmytro/tradetracker/internal/models"
 	"github.com/okochadmytro/tradetracker/internal/services/exchange"
@@ -15,10 +14,9 @@ type botOrder struct {
 	MarketID     int64
 }
 
-// placeTrackedOrder розміщує ордер бота так само, як ручні та смарт-ордери:
-// спершу рядок orders з client_order_id і bot_id (ДО звернення до біржі —
-// той самий id не дасть біржі створити дубль при ретраї), потім біржа,
-// потім статус і fill-дані. Помилка біржі зберігається в orders (rejected).
+// placeTrackedOrder розміщує ордер бота через placeOrder, із прив'язкою до bot_id.
+// req.ClientOrderID, якщо заданий, стає client_order_id рядка (grid-бот запам'ятовує
+// його у рівні до запиту).
 //
 // orders == nil — ордер розміщується без запису (зворотна сумісність).
 func placeTrackedOrder(ctx context.Context,
@@ -28,33 +26,20 @@ func placeTrackedOrder(ctx context.Context,
 	if orders == nil {
 		return trader.PlaceOrder(ctx, creds, req)
 	}
-
-	clientOrderID := NewClientOrderID()
-	req.ClientOrderID = clientOrderID
 	botID := b.BotID
-	dbOrder := &models.Order{
-		CredentialID:  b.CredentialID,
-		MarketID:      b.MarketID,
-		BotID:         &botID,
-		ClientOrderID: &clientOrderID,
-		Side:          string(req.Side),
-		Type:          string(req.Type),
-		Quantity:      req.Quantity,
-		Price:         req.Price,
-		Status:        "new",
+	order := &models.Order{
+		CredentialID: b.CredentialID,
+		MarketID:     b.MarketID,
+		BotID:        &botID,
+		Side:         string(req.Side),
+		Type:         string(req.Type),
+		Quantity:     req.Quantity,
+		Price:        req.Price,
 	}
-	if err := orders.Create(dbOrder); err != nil {
-		return exchange.PlacedOrder{}, fmt.Errorf("db create order: %w", err)
+	if req.ClientOrderID != "" {
+		order.ClientOrderID = &req.ClientOrderID
 	}
-
-	placed, err := trader.PlaceOrder(ctx, creds, req)
-	if err != nil {
-		_ = orders.MarkFailed(dbOrder.ID, err.Error())
-		return placed, err
-	}
-	_ = orders.UpdateStatus(dbOrder.ID, placed.OrderID, string(placed.Status), placed.FilledQty, placed.AvgPrice)
-	_ = orders.SetPlacedQtyPrice(dbOrder.ID, placed.Quantity, placed.Price)
-	return placed, nil
+	return placeOrder(ctx, orders, trader, creds, order, req)
 }
 
 // syncTrackedOrder оновлює рядок orders бота за id біржового ордера

@@ -86,7 +86,8 @@ var stableSymbols = map[string]bool{
 
 // marketPrice — ціна символу на конкретній біржі; fallback — пріоритет бірж.
 func marketPrice(exchangeName, symbol string, all map[string]map[string]float64) float64 {
-	search := strings.ReplaceAll(strings.ToUpper(symbol), "-", "")
+	// BaseSymbol: форма ордера передає "BTC-USDT-SWAP", а ключі цін — "BTC" / "BTCUSDT"
+	search := exchange.BaseSymbol(symbol)
 	if stableSymbols[search] {
 		return 1.0
 	}

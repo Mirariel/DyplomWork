@@ -1,4 +1,4 @@
-import type { OrderType } from './types'
+import type { AvailableOrderType } from './types'
 
 export interface CredentialGroupLike {
   id: number
@@ -23,8 +23,12 @@ export function targetCredentialIds(target: string, groups: CredentialGroupLike[
 }
 
 /** Значення форми за замовчуванням — усі обов'язкові для схеми поля, яких немає на екрані до кліку. */
-export function defaultOrderValues(orderType: OrderType, symbol: string) {
+export function defaultOrderValues(orderType: AvailableOrderType, symbol: string) {
   return {
+    sizeMode: 'abs' as const,
+    triggerDirection: 'down' as const,
+    // трейлінг — захист відкритої позиції, а не вхід у нову
+    reduceOnly: orderType === 'trailing_stop',
     ordType: orderType,
     symbol,
     side: 'buy' as const,
@@ -45,6 +49,10 @@ const FIELD_LABELS: Record<string, string> = {
   sz: 'Size',
   px: 'Price',
   ordType: 'Order type',
+  tpPx: 'Take Profit',
+  slPx: 'Stop Loss',
+  callbackRatio: 'Callback Ratio',
+  triggerPx: 'Trigger Price',
 }
 
 interface ErrorNode {

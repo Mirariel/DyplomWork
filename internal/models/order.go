@@ -160,12 +160,16 @@ const openOrderCond = ` o.status IN ('new', 'partial')
 	AND o.exchange_order_id IS NOT NULL AND o.exchange_order_id <> ''
 	AND o.archived_at IS NULL`
 
+// shownOpenCond — що показувати серед відкритих: ще й ордери, про які біржа не
+// відповіла (unknown), — вони можуть бути живими.
+const shownOpenCond = ` ((` + openOrderCond + `) OR (o.status = 'unknown' AND o.archived_at IS NULL))`
+
 // ListOpenByUser повертає відкриті ордери користувача; credIDs != nil — лише цих акаунтів.
 func (r *OrderRepository) ListOpenByUser(userID int64, credIDs []int64) ([]Order, error) {
 	orders := make([]Order, 0)
 	if credIDs == nil {
 		err := r.db.Select(&orders,
-			orderSelect+" WHERE c.user_id = ? AND"+openOrderCond+" ORDER BY o.created_at DESC LIMIT 200",
+			orderSelect+" WHERE c.user_id = ? AND"+shownOpenCond+" ORDER BY o.created_at DESC LIMIT 200",
 			userID)
 		return orders, err
 	}
@@ -173,7 +177,7 @@ func (r *OrderRepository) ListOpenByUser(userID int64, credIDs []int64) ([]Order
 		return orders, nil
 	}
 	query, args, err := sqlx.In(
-		orderSelect+" WHERE c.user_id = ? AND o.credential_id IN (?) AND"+openOrderCond+" ORDER BY o.created_at DESC LIMIT 200",
+		orderSelect+" WHERE c.user_id = ? AND o.credential_id IN (?) AND"+shownOpenCond+" ORDER BY o.created_at DESC LIMIT 200",
 		userID, credIDs)
 	if err != nil {
 		return nil, err
@@ -190,6 +194,60 @@ func (r *OrderRepository) ListOpenManual(limit int) ([]Order, error) {
 		orderSelect+" WHERE o.bot_id IS NULL AND"+openOrderCond+" ORDER BY o.id LIMIT ?",
 		limit)
 	return orders, err
+}
+
+// ---- ордери без відповіді біржі (P-068) ----
+
+// MarkUnknown — біржа не відповіла, чи прийняла ордер. Статус з'ясовує
+// OrderStatusService за client_order_id.
+func (r *OrderRepository) MarkUnknown(id int64, errMsg string) error {
+	_, err := r.db.Exec("UPDATE orders SET status = 'unknown', error_message = ? WHERE id = ?", errMsg, id)
+	return err
+}
+
+// ListUnresolved — ордери, доля яких на біржі невідома: unknown або рядок new без
+// exchange_order_id (сервіс зупинився між запитом і записом відповіді).
+func (r *OrderRepository) ListUnresolved(limit int) ([]Order, error) {
+	orders := make([]Order, 0)
+	err := r.db.Select(&orders, orderSelect+`
+		WHERE o.client_order_id IS NOT NULL AND o.archived_at IS NULL
+		  AND (o.status = 'unknown'
+		       OR (o.status = 'new' AND COALESCE(o.exchange_order_id, '') = ''
+		           AND o.created_at BETWEEN NOW() - INTERVAL 7 DAY AND NOW() - INTERVAL 1 MINUTE))
+		ORDER BY o.id LIMIT ?`, limit)
+	return orders, err
+}
+
+// Resolve записує знайдений на біржі ордер у рядок, що чекав відповіді.
+func (r *OrderRepository) Resolve(id int64, exchangeOrderID, status string, filledQty, avgPrice float64) error {
+	_, err := r.db.Exec(`
+		UPDATE orders SET exchange_order_id = ?, status = ?, filled_qty = ?, avg_price = ?, error_message = NULL
+		WHERE id = ? AND (status = 'unknown' OR COALESCE(exchange_order_id, '') = '')`,
+		exchangeOrderID, status, filledQty, avgPrice, id)
+	return err
+}
+
+// ResolveByClientID — Resolve для рядка, відомого лише за client_order_id.
+func (r *OrderRepository) ResolveByClientID(credentialID int64, clientOrderID, exchangeOrderID, status string, filledQty, avgPrice float64) error {
+	var id int64
+	if err := r.db.Get(&id, `SELECT id FROM orders WHERE credential_id = ? AND client_order_id = ?`, credentialID, clientOrderID); err != nil {
+		return err
+	}
+	return r.Resolve(id, exchangeOrderID, status, filledQty, avgPrice)
+}
+
+// RejectUnresolved позначає ордер відхиленим, якщо біржа його не знає і минуло
+// minAgeSec: до того запит ще міг бути в дорозі. true — позначено.
+func (r *OrderRepository) RejectUnresolved(id int64, minAgeSec int, errMsg string) (bool, error) {
+	res, err := r.db.Exec(`
+		UPDATE orders SET status = 'rejected', error_message = ?
+		WHERE id = ? AND status IN ('unknown', 'new') AND COALESCE(exchange_order_id, '') = ''
+		  AND created_at <= NOW() - INTERVAL ? SECOND`, errMsg, id, minAgeSec)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // MarkFailed зберігає помилку розміщення.

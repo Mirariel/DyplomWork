@@ -5,6 +5,7 @@ import (
 	"github.com/okochadmytro/tradetracker/internal/middleware"
 	"github.com/okochadmytro/tradetracker/internal/models"
 	"github.com/okochadmytro/tradetracker/internal/services"
+	"github.com/okochadmytro/tradetracker/internal/services/exchange"
 	"github.com/okochadmytro/tradetracker/internal/validator"
 )
 
@@ -12,18 +13,18 @@ import (
 type SmartOrderHandler struct {
 	smartOrders *models.SmartOrderRepository
 	portfolio   *models.PortfolioRepository
-	enc         *services.EncryptionService
+	price       *services.PriceService
 }
 
 func NewSmartOrderHandler(
 	smartOrders *models.SmartOrderRepository,
 	portfolio *models.PortfolioRepository,
-	enc *services.EncryptionService,
+	price *services.PriceService,
 ) *SmartOrderHandler {
 	return &SmartOrderHandler{
 		smartOrders: smartOrders,
 		portfolio:   portfolio,
-		enc:         enc,
+		price:       price,
 	}
 }
 
@@ -35,9 +36,13 @@ type createSmartOrderRequest struct {
 	Category     string  `json:"category"      validate:"required,oneof=spot futures"`
 	Leverage     string  `json:"leverage"`
 	Quantity     float64 `json:"quantity"      validate:"required,gt=0"`
-	Type         string  `json:"type"          validate:"required,oneof=stop_loss take_profit trailing_stop"`
+	Type         string  `json:"type"          validate:"required,oneof=stop_loss take_profit trailing_stop tp_sl"`
 	TriggerPrice float64 `json:"trigger_price"`
 	CallbackRate float64 `json:"callback_rate"`
+	TakeProfit   float64 `json:"take_profit"` // лише tp_sl: одна з цін або обидві
+	StopLoss     float64 `json:"stop_loss"`
+	ReduceOnly   bool    `json:"reduce_only"` // futures; для tp_sl завжди true
+	MarginMode   string  `json:"margin_mode"   validate:"omitempty,oneof=cross isolated"`
 }
 
 // POST /api/smart-orders — створити умовний ордер
@@ -52,47 +57,42 @@ func (h *SmartOrderHandler) Create(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusUnprocessableEntity, err.Error())
 	}
 
-	// Валідація специфічна для типу
-	switch req.Type {
-	case "stop_loss", "take_profit":
-		if req.TriggerPrice <= 0 {
-			return fail(c, fiber.StatusUnprocessableEntity, "trigger_price is required for "+req.Type)
-		}
-	case "trailing_stop":
-		if req.CallbackRate <= 0 || req.CallbackRate > 50 {
-			return fail(c, fiber.StatusUnprocessableEntity, "callback_rate must be between 0.01 and 50 (percent)")
-		}
-	}
-
 	// Знаходимо credentials за ID щоб визначити біржу
 	cred, err := h.portfolio.GetCredentialByID(req.CredentialID, userID)
 	if err != nil {
 		return fail(c, fiber.StatusBadRequest, "credentials not found or inactive")
 	}
-
-	leverage := req.Leverage
-	if req.Category == "spot" {
-		leverage = ""
+	if !services.SupportsTrading(cred.Exchange) {
+		// Інакше ордер висів би активним і впав аж у момент спрацювання
+		return fail(c, fiber.StatusBadRequest, services.ErrTradingNotSupported.Error()+": "+cred.Exchange)
 	}
 
-	credID := req.CredentialID
-	o := &models.SmartOrder{
+	symbol := exchange.BaseSymbol(req.Symbol)
+	orders, err := services.NewSmartOrders(models.SmartOrder{
 		UserID:       userID,
-		CredentialID: &credID,
+		CredentialID: &req.CredentialID,
 		Exchange:     cred.Exchange,
-		Symbol:       req.Symbol,
+		Symbol:       symbol,
 		Side:         req.Side,
 		Category:     req.Category,
-		Leverage:     models.NewNullLeverage(leverage),
+		Leverage:     models.NewNullLeverage(req.Leverage),
+		ReduceOnly:   req.ReduceOnly,
+		MarginMode:   &req.MarginMode,
 		Quantity:     req.Quantity,
 		Type:         req.Type,
 		TriggerPrice: req.TriggerPrice,
 		CallbackRate: req.CallbackRate,
+	}, req.TakeProfit, req.StopLoss, h.price.LivePriceFor(cred.Exchange, symbol))
+	if err != nil {
+		return fail(c, fiber.StatusUnprocessableEntity, err.Error())
 	}
-	if err := h.smartOrders.Create(o); err != nil {
+	if err := h.smartOrders.CreateGroup(orders); err != nil {
 		return fail(c, fiber.StatusInternalServerError, "db error")
 	}
-	return c.Status(fiber.StatusCreated).JSON(o)
+	if req.Type == "tp_sl" {
+		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"orders": orders})
+	}
+	return c.Status(fiber.StatusCreated).JSON(orders[0])
 }
 
 // GET /api/smart-orders — список умовних ордерів

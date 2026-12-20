@@ -140,8 +140,13 @@ function TradeTab({ symbol, currentPrice }: { symbol: string; currentPrice: numb
 
   const mut = useMutation({
     mutationFn: placeOrder,
-    onSuccess: () => { setMsg('Order placed!'); setQuantity('') },
-    onError: (e: Error) => setMsg(`Error: ${e.message}`),
+    onSuccess: (o) => {
+      setMsg(o.status === 'unknown'
+        ? 'Error: the exchange did not confirm the order. It may be live: check Orders, do not send it again.'
+        : 'Order placed!')
+      setQuantity('')
+    },
+    onError: (e) => setMsg(`Error: ${apiErrorMessage(e, 'no response, check Orders before trying again')}`),
   })
 
   const submit = () => {

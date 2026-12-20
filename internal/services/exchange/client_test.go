@@ -55,3 +55,45 @@ func TestDoRequest_ContextCancelsRetryWait(t *testing.T) {
 		t.Fatalf("returned after %v with %d calls, want one call and no full 1s backoff", d, calls)
 	}
 }
+
+// Розміщення ордера: запит, що міг дійти до біржі, не повторюється — результат невідомий.
+func TestOrderRequest_NotRepeatedWhenOutcomeUnknown(t *testing.T) {
+	calls := 0
+	handlers := map[string]http.HandlerFunc{
+		"connection dropped": func(w http.ResponseWriter, r *http.Request) { panic(http.ErrAbortHandler) },
+		"http 503":           func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) },
+		"broken body":        func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("<html>")) },
+	}
+	for name, h := range handlers {
+		calls = 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++; h(w, r) }))
+		var dest map[string]any
+		err := postOrderJSON(context.Background(), srv.URL, "{}", nil, &dest)
+		srv.Close()
+		if !errors.Is(err, ErrOutcomeUnknown) || !IsUnavailable(err) || calls != 1 {
+			t.Errorf("%s: err = %v after %d calls, want one call and ErrOutcomeUnknown", name, err, calls)
+		}
+	}
+}
+
+func TestOrderRequest_DefiniteAnswers(t *testing.T) {
+	// 400 — біржа відмовила: результат відомий
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadRequest) }))
+	defer srv.Close()
+	var dest map[string]any
+	err := postOrderJSON(context.Background(), srv.URL, "{}", nil, &dest)
+	if err == nil || errors.Is(err, ErrOutcomeUnknown) || IsUnavailable(err) {
+		t.Errorf("rejected: %v", err)
+	}
+
+	// З'єднання не встановлено — ордер точно не дійшов, повтор безпечний
+	old := retryDelays
+	retryDelays = []time.Duration{time.Millisecond}
+	defer func() { retryDelays = old }()
+	closed := httptest.NewServer(nil)
+	closed.Close()
+	err = postOrderJSON(context.Background(), closed.URL, "{}", nil, &dest)
+	if errors.Is(err, ErrOutcomeUnknown) || !errors.Is(err, ErrNetwork) {
+		t.Errorf("not connected: %v", err)
+	}
+}

@@ -246,7 +246,7 @@ func TestBotService_GridLifecycle(t *testing.T) {
 		t.Errorf("setup error: status=%s msg=%v", b.Status, b.ErrorMessage)
 	}
 	s.exchanges = map[string]exchange.Exchange{"binance": fake}
-	if err := s.Stop(context.Background(), bot.ID, user); err != nil {
+	if _, err := s.Stop(context.Background(), bot.ID, user); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := bots.GetByID(bot.ID, user); b.Status != "stopped" {

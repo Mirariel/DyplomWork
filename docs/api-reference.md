@@ -279,6 +279,12 @@ OKX — заголовок `x-simulated-trading: 1`. Публічні дані (
 
 ---
 
+Додаткові поля: `margin_mode` (`cross` | `isolated`), `reduce_only` — futures; `take_profit`,
+`stop_loss` — захист, що вмикається після виконання ордера. `quantity` — у монетах.
+
+**202** — біржа не відповіла, ордер зі `status: "unknown"` може бути живим; не надсилати ще раз.
+**422** — неможливий запит (ціни TP/SL не на тому боці, нульовий баланс для `amount_pct`).
+
 ### GET /api/orders?status=open&credential_ids=1,2,3
 Список ордерів (останні 100; для `open` — 200). Фільтри:
 - `status` — `open | new | partial | filled | cancelled | rejected`.
@@ -337,6 +343,9 @@ OKX — заголовок `x-simulated-trading: 1`. Публічні дані (
 ```
 
 ---
+
+`type: "tp_sl"` з `take_profit` і/або `stop_loss` створює пов'язану пару, відповідь —
+`{"orders": [...]}`. Додаткові поля futures: `reduce_only`, `margin_mode`.
 
 ### GET /api/smart-orders
 Список всіх smart orders поточного користувача.
@@ -762,10 +771,10 @@ Dollar-Cost Averaging: автоматична купівля активу за �
 
 **Тіло:**
 ```json
-{ "credential_ids": [1, 3, 5] }
+{ "member_ids": [1, 3, 5] }
 ```
 
-**Відповідь 200:** `{"message": "members updated"}`
+**Відповідь 200:** `{"message": "members updated"}`; **404** — група або акаунт належить іншому користувачу
 
 ---
 
