@@ -131,7 +131,7 @@ TradeTracker Go — мультибіржовий портфельний трек
 | Smart-order scheduler | Кожні 30 с (fallback); миттєво при NATS `market.prices.updated` |
 | Grid-bot scheduler | Такт 2 с (Exclusive). Бот іде на біржу раз на 10 с або одразу після події з потоку ордерів (`BotService.Wake`). Один запит відкритих ордерів на бота (`OpenOrdersLister`), `GetOrderStatus` — лише для ордерів, що зникли з книги |
 | Order streams | Кожні 30 с `OrderStreamManager.Sync`: приватний WS-потік ордерів (OKX, канал `orders`) на кожен ключ із запущеними ботами. Потік лише будить ботів; виконання обробляє тільки задача grid-bots |
-| Order-status scheduler | Кожні 20 с: статус відкритих ручних ордерів з біржі (`order-status`) |
+| Order-status scheduler | Кожні 20 с (`order-status`): доля ордерів `unknown` за `client_order_id`, статус відкритих ручних ордерів, активація прикріплених TP/SL |
 | DCA scheduler | Кожні 5 хв |
 | Metrics scheduler | Кожні 30 с: кількість активних ботів і смарт-ордерів |
 | NATS subscribe | `market.prices.updated` → `smartOrderService.CheckAndTrigger()` |
@@ -228,7 +228,7 @@ DyplomWork/
 │   ├── market-data/main.go     — ціни, синк, планувальники prices / sync-live / sync-deep / top-symbols
 │   ├── trading/main.go         — портфель, ордери, боти, NATS subscribe, планувальники ботів
 │   ├── analytics/main.go       — аналітика, знімки портфеля, AI-порадник
-│   ├── migrate/main.go         — CLI міграцій (up / down / version / force); up = 000001–000025 + backfill v4
+│   ├── migrate/main.go         — CLI міграцій (up / down / version / force); up = 000001–000028 + backfill v4
 │   └── migrate-data/           — backfill credential_id v4, звіт і застосування ручного розбору
 │       └── testdata/legacy_seed.sql — синтетичні дані v3 для репетиції міграції
 │
@@ -271,17 +271,25 @@ DyplomWork/
 │   │   ├── creds.go            — ключі акаунта + торговий адаптер біржі (ResolveTrader, DecryptCredentials)
 │   │   ├── encryption.go       — AES-256-GCM
 │   │   ├── client_order_id.go  — NewClientOrderID() до звернення до біржі
-│   │   ├── tracked_order.go    — ордери ботів: рядок orders → біржа → статус
+│   │   ├── order_placement.go  — placeOrder: єдиний шлях ордера на біржу, пошук за client_order_id
+│   │   ├── order_service.go    — ручні ордери: кількість з %, перевірка TP/SL, розміщення, скасування
+│   │   ├── tracked_order.go    — ордери ботів: рядок orders → placeOrder → статус
+│   │   ├── order_status_service.go — задача order-status: unknown, відкриті ордери, прикріплені TP/SL
+│   │   ├── order_stream.go     — приватний потік ордерів OKX, будить grid-ботів
+│   │   ├── price_stream.go     — WebSocket-потоки цін бірж
+│   │   ├── token_identity.go, arbitrage.go — довідник токенів (P-066) і пошук арбітражу
 │   │   ├── sync_service.go     — синк per credential_id (goroutine на ключ), імпорт архіву OKX
 │   │   ├── sync_repository.go  — SQL синку: upsert, очищення лише після успішного fetch
 │   │   ├── price_service.go    — ціни бірж → Redis і markets.current_price
-│   │   ├── smart_order_service.go — CheckAndTrigger: SL / TP / trailing
+│   │   ├── smart_order_service.go — CheckAndTrigger: SL / TP / trailing, OCO-пари, повтор після збою
 │   │   ├── bot_service.go, dca_service.go — grid- і DCA-боти
-│   │   ├── analytics_service.go — знімки, статистика угод, монети, арбітраж
+│   │   ├── analytics_service.go — знімки, статистика угод, монети
 │   │   ├── top_symbols_service.go — топ-20 символів за обсягом (Binance 24h, Redis 1 год)
 │   │   └── exchange/           — адаптери 6 бірж (див. docs/exchange-adapters.md)
 │   │       ├── interface.go    — Exchange, SpotTrader, HistoryLookback; Balance / Position / ClosedTrade / SpotTrade
-│   │       ├── trader.go       — Trader: PlaceOrder / Cancel / Status; PlaceOrderRequest (ClientOrderID, QuoteAmount)
+│   │       ├── trader.go       — Trader: PlaceOrder / Cancel / Status; PlaceOrderRequest (ClientOrderID, QuoteAmount, ReduceOnly, MarginMode)
+│   │       ├── errors.go       — ErrNetwork / ErrOutcomeUnknown / ErrOrderNotFound (P-068)
+│   │       ├── leverage.go     — плече й режим маржі на біржі перед ордером
 │   │       ├── margin.go       — InitialMargin(notional, leverage)
 │   │       ├── helpers.go      — підписи HMAC, normalizeSymbol (зокрема суфікс -OFF OKX)
 │   │       ├── registry.go, client.go, parse.go
@@ -297,7 +305,7 @@ DyplomWork/
 │   ├── validator/validator.go
 │   └── ws/                     — hub, client (Read/WritePump), server (broadcast 2 с), handler
 │
-├── migrations/                 — 000001–000017 (v3), 000018–000022 (v4), 000023–000025
+├── migrations/                 — 000001–000017 (v3), 000018–000022 (v4), 000023–000028
 │   └── manual/                 — 001–003, лише вручну (див. README.md там)
 │
 ├── frontend/
@@ -312,7 +320,7 @@ DyplomWork/
 │       ├── lib/                — format.ts (fmt$, fmtPct, fmtPrice, fmtDateTime, calcRoi, calcRR), side.ts, useAppliedFilter.ts, pagination.ts
 │       ├── components/         — Layout, PositionsTable, StatsPanel, SymbolPanel, PriceChart, CoinModal,
 │       │                         AccountSelect (вибір акаунта), ExchangeSelector, AiAdvisor, Pagination
-│       ├── orders/             — єдина форма ордерів: types, zod-схеми, OKX-адаптер, компоненти, тести
+│       ├── orders/             — єдина форма ордерів: types, zod-схеми, buildRequest (тіло запиту), компоненти, тести
 │       └── pages/              — Login, Register, Dashboard, Portfolio, FuturesPositions, Orders,
 │                                 GridBots, DCABots, Analytics, Settings
 │                                 (portfolio/ — вкладки сторінки Portfolio і спільні дрібні компоненти)
@@ -401,9 +409,9 @@ if !ok {
 | `markets` | інструмент біржі, `current_price` — ціна **цієї біржі** | `uq_market_exchange_symbol (exchange, symbol, market_type)` |
 | `balances` | спот-баланс акаунту (`free`, `locked`, `avg_buy_price`) | `uq_balance (credential_id, asset_id)`, CASCADE від ключа |
 | `positions` | відкриті (`status='open'`) і закриті (`'closed'`) ф'ючерсні позиції | `uq_positions_open_side` (generated `open_dedup_key`), `uq_positions_closed (credential_id, market_id, closed_at, realized_pnl)` |
-| `orders` | наміри: ручні, смарт-ордерів і ботів (`bot_id`); `client_order_id` йде на біржу | `uq_orders_client_id`, `status` ENUM `new/partial/filled/cancelled/rejected` |
+| `orders` | наміри: ручні, смарт-ордерів і ботів (`bot_id`); `client_order_id` йде на біржу | `uq_orders_client_id`, `status` ENUM `new/partial/filled/cancelled/rejected/unknown` |
 | `trades` | фактичні виконання (fills); `order_id` — якщо ордер створено через застосунок | `uq_trades_import (credential_id, market_id, side, executed_at, executed_qty)` |
-| `smart_orders` | SL / TP / trailing stop | FK на `orders`, `positions` |
+| `smart_orders` | SL / TP / trailing stop; `order_id` — прикріплений до ордера, `oco_group` — пара TP і SL | FK на `orders`, `positions` |
 | `bots` + `grid_bot_configs` / `dca_bot_configs` + `bot_grids` | grid- і DCA-боти | FK `api_credentials` RESTRICT |
 | `portfolio_snapshots` | історія вартості портфеля | — |
 
@@ -419,6 +427,9 @@ if !ok {
 | 000023 | `bot_grids`: `entry_price` (ціна купівлі для прибутку), `attempts` і `last_error` (повтори невдалих рівнів) |
 | 000024 | `bots.deleted_at`: видалений бот зникає зі списків, ордери лишаються (P-058) |
 | 000025 | `api_credentials.is_demo`: ключі Demo Trading |
+| 000026 | Індекси для графіка портфеля й історії (P-063) |
+| 000027 | `token_identities`: який токен стоїть за тікером біржі (P-066) |
+| 000028 | `orders.status` + `unknown`; `smart_orders`: `waiting`, `oco_group`, `reduce_only`, `margin_mode`; `bot_grids.client_order_id`; ціни ордерів DECIMAL(30,14) (P-067–P-071) |
 
 Ручні кроки (`migrations/manual/`, не застосовуються автоматично): 001 `credential_id NOT NULL`,
 002 видалення legacy-таблиць v3 (`user_portfolios`, `open_positions`, `position_history`,
@@ -433,7 +444,7 @@ if !ok {
 ### Ордери ботів і fills
 
 Grid- і DCA-боти розміщують ордери так само, як ручні та смарт-ордери: спершу рядок `orders`
-(`bot_id`, `client_order_id`), потім біржа, потім статус. Синк спот-угод отримує від біржі id
+(`bot_id`, `client_order_id`), потім біржа, потім статус. Усі йдуть через `services.placeOrder`. Синк спот-угод отримує від біржі id
 ордера й угоди і прив'язує fill до свого рядка `orders` (`trades.order_id`) того ж акаунту.
 
 > **`positions.notional_usd`** — ноціонал позиції за ціною входу (qty × ctVal × entryPrice).

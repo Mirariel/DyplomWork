@@ -95,6 +95,8 @@ type PlaceOrderRequest struct {
     Quantity      float64
     Price         float64       // лише limit
     Leverage      int           // futures; 0 = не змінювати
+    MarginMode    string        // futures: cross | isolated; "" = не змінювати
+    ReduceOnly    bool          // futures: лише зменшити позицію
     QuoteAmount   float64       // spot market buy на суму в USDT (Quantity ігнорується)
     ClientOrderID string        // ідемпотентний id, до 32 символів [a-z0-9]
 }
@@ -104,6 +106,27 @@ type PlaceOrderRequest struct {
 |---|---|---|---|
 | `ClientOrderID` | `newClientOrderId` | `clOrdId` | `orderLinkId` |
 | `QuoteAmount` | `quoteOrderQty` | `tgtCcy=quote_ccy` | `marketUnit=quoteCoin` |
+
+#### Плече й режим маржі (`leverage.go`)
+
+Виставляються на біржі перед futures-ордером (для `ReduceOnly` — ні). Помилка → ордер не надсилається.
+
+| Біржа | Як |
+|---|---|
+| Binance | `marginType` (−4046 «вже такий» ігнорується), потім `leverage` |
+| OKX | `set-leverage` з `mgnMode`; режим також іде в `tdMode` ордера |
+| Bybit | `set-leverage` (110043 «не змінилось» ігнорується); режим маржі один на акаунт, тому лише перевіряється |
+
+#### Помилки розміщення (`errors.go`, P-068)
+
+| Помилка | Значення | Що робить викликач |
+|---|---|---|
+| `ErrOutcomeUnknown` | запит міг дійти, відповіді немає | шукає ордер за `ClientOrderID`, нового не надсилає |
+| `ErrNetwork` | біржа недоступна | повторює пізніше |
+| `ErrOrderNotFound` | біржа такого ордера не знає | вважає ордер не прийнятим |
+
+Запит на розміщення, який міг дійти до біржі, не повторюється. Інші запити після обриву
+повторюються з паузою 1 / 2 / 4 с. `GetOrderStatus` без `OrderID` шукає за `ClientOrderID`.
 
 #### Округлення під правила інструмента (`instrument.go`)
 

@@ -237,13 +237,16 @@ OKX — заголовок `x-simulated-trading: 1`. Публічні дані (
 ```json
 {
   "credential_id": 1,
-  "symbol":    "BTC",
-  "side":      "buy",
-  "type":      "limit",
-  "category":  "spot",
-  "quantity":  0.001,
-  "price":     65000,
-  "leverage":  10
+  "symbol":      "BTC",
+  "side":        "buy",
+  "type":        "limit",
+  "category":    "futures",
+  "quantity":    0.001,
+  "price":       65000,
+  "leverage":    "10x",
+  "margin_mode": "isolated",
+  "take_profit": 70000,
+  "stop_loss":   62000
 }
 ```
 
@@ -254,36 +257,38 @@ OKX — заголовок `x-simulated-trading: 1`. Публічні дані (
 | side | string | так | buy, sell |
 | type | string | так | market, limit |
 | category | string | так | spot, futures |
-| quantity | float | так** | > 0 |
-| amount_pct | float | ні** | 1–100 (% від депозиту; альтернатива quantity) |
+| quantity | float | так* | > 0, у монетах |
+| amount_pct | float | так* | до 100 (% від вартості акаунту; альтернатива quantity) |
 | price | float | для limit | > 0 |
-| leverage | int | ні | 1–125 (для futures) |
+| leverage | string | ні | `"10x"` (futures); виставляється на біржі перед ордером |
+| margin_mode | string | ні | cross, isolated (futures) |
+| reduce_only | bool | ні | futures: лише зменшити позицію |
+| take_profit, stop_loss | float | ні | захист, що вмикається після виконання ордера |
 
-\** Одне з `quantity` або `amount_pct` має бути вказано.
+\* Одне з `quantity` або `amount_pct`.
 
 **Відповідь 201:**
 ```json
 {
-  "id": 42, "credential_id": 1, "exchange": "binance", "exchange_order_id": "3847291",
-  "symbol": "BTC", "side": "buy", "type": "limit", "category": "spot",
-  "quantity": 0.001, "price": 65000, "leverage": 10,
+  "id": 42, "credential_id": 1, "market_id": 89, "exchange": "binance",
+  "exchange_order_id": "3847291", "client_order_id": "tt6fc9…",
+  "symbol": "BTC", "side": "buy", "type": "limit", "category": "futures",
+  "quantity": 0.001, "price": 65000, "leverage": "10x",
   "filled_qty": 0, "avg_price": 0,
-  "status": "new", "created_at": "2026-06-21T10:00:00Z"
+  "status": "new", "created_at": "2026-12-20T10:00:00Z"
 }
 ```
 
-**Помилки:** 400 (немає credentials), 422 (валідація), 502 (помилка біржі → status=rejected)
+**202** — біржа не відповіла: ордер зі `status: "unknown"` може бути живим, надсилати ще раз не
+можна. Статус з'ясовує задача `order-status`.
 
-`status` — один з `new`, `partial`, `filled`, `cancelled`, `rejected`. Ордери grid- і DCA-ботів
-мають додаткове поле `bot_id` і `client_order_id` (той самий id передається на біржу).
+**Помилки:** 400 (немає credentials або біржа без торгівлі), 422 (валідація, ціни TP/SL не на тому
+боці, нульовий баланс для `amount_pct`), 502 (біржа відхилила → `rejected`).
+
+`status` — один з `new`, `partial`, `filled`, `cancelled`, `rejected`, `unknown`. Ордери grid- і
+DCA-ботів мають додаткове поле `bot_id`.
 
 ---
-
-Додаткові поля: `margin_mode` (`cross` | `isolated`), `reduce_only` — futures; `take_profit`,
-`stop_loss` — захист, що вмикається після виконання ордера. `quantity` — у монетах.
-
-**202** — біржа не відповіла, ордер зі `status: "unknown"` може бути живим; не надсилати ще раз.
-**422** — неможливий запит (ціни TP/SL не на тому боці, нульовий баланс для `amount_pct`).
 
 ### GET /api/orders?status=open&credential_ids=1,2,3
 Список ордерів (останні 100; для `open` — 200). Фільтри:
@@ -314,38 +319,44 @@ OKX — заголовок `x-simulated-trading: 1`. Публічні дані (
 ```json
 {
   "credential_id": 1,
-  "symbol":      "BTC",
-  "side":        "sell",
-  "type":        "stop_loss",
-  "quantity":    0.001,
+  "symbol":        "BTC",
+  "side":          "sell",
+  "category":      "futures",
+  "type":          "stop_loss",
+  "quantity":      0.001,
   "trigger_price": 60000,
-  "leverage":    5
+  "reduce_only":   true
 }
 ```
 
 | Поле | Тип | Допустимі значення |
 |---|---|---|
-| credential_id | int | ID з `/api/portfolio/credentials` (пріоритетне) |
-| exchange | string | binance, okx, bybit (legacy fallback) |
-| type | string | stop_loss, take_profit, trailing_stop |
-| side | string | buy, sell |
-| trigger_price | float | > 0 (для SL/TP) |
-| trail_delta | float | > 0 (для trailing_stop — відхилення від піку в USD) |
-| leverage | int | 1–125 (необов'язково) |
+| credential_id | int | обов'язкове; біржа має підтримувати торгівлю |
+| symbol, side, category | string | як у `POST /api/orders`; обов'язкові |
+| quantity | float | > 0, у монетах; обов'язкове |
+| type | string | stop_loss, take_profit, trailing_stop, tp_sl |
+| trigger_price | float | > 0 (для stop_loss / take_profit) |
+| callback_rate | float | > 0 (для trailing_stop — відхід від найкращої ціни, %) |
+| take_profit, stop_loss | float | для tp_sl: одна ціна або обидві |
+| leverage | string | `"10x"` (futures, необов'язково) |
+| margin_mode | string | cross, isolated (futures) |
+| reduce_only | bool | futures; для tp_sl завжди true |
 
-**Відповідь 201:**
+**Відповідь 201:** створений смарт-ордер; для `tp_sl` — `{"orders": [...]}` зі спільним `oco_group`.
 ```json
 {
   "id": 7, "credential_id": 1, "exchange": "binance", "symbol": "BTC", "side": "sell",
-  "type": "stop_loss", "quantity": 0.001, "trigger_price": 60000, "leverage": 5,
-  "status": "active", "created_at": "2026-06-21T10:00:00Z"
+  "category": "futures", "type": "stop_loss", "quantity": 0.001, "trigger_price": 60000,
+  "callback_rate": 0, "leverage": "", "reduce_only": true,
+  "status": "active", "created_at": "2026-12-20T10:00:00Z"
 }
 ```
 
----
+**Помилки:** 400 (немає ключа або біржа без торгівлі), 422 (валідація; ордер спрацював би одразу).
 
-`type: "tp_sl"` з `take_profit` і/або `stop_loss` створює пов'язану пару, відповідь —
-`{"orders": [...]}`. Додаткові поля futures: `reduce_only`, `margin_mode`.
+`status` — `waiting` (прикріплений TP/SL чекає свого ордера), `active`, `triggered`, `cancelled`, `failed`.
+
+---
 
 ### GET /api/smart-orders
 Список всіх smart orders поточного користувача.
@@ -440,12 +451,14 @@ OKX — заголовок `x-simulated-trading: 1`. Публічні дані (
 найближчий до ціни, лишається порожнім. Відповідь: `{"status":"running","id":3,"current_price":65120}`.
 
 ### POST /api/bots/:id/stop
-Зупинити бота (status → stopped, скасовує відкриті ордери; рядки `orders` → `cancelled`).
-Працює і для бота в статусі `error`.
+Зупинити бота (status → stopped, скасовує відкриті ордери). Працює і для бота в статусі `error`.
+Відповідь: `{"status":"stopped","id":3,"orders_left":0}`. `orders_left > 0` — біржа ще не підтвердила
+скасування частини ордерів; бот повторює у фоні.
 
 ### DELETE /api/bots/:id
 Видалити бота (`bots.deleted_at`): бот зникає зі списків, а його ордери лишаються в історії
-`orders`. **409** `stop the bot before deleting`, якщо бот запущений. Так само `DELETE /api/dca/:id`.
+`orders`. **409** `stop the bot before deleting`, якщо бот не зупинений (`error` теж треба спершу зупинити), або якщо
+на біржі ще лишились його ордери. Запущеного DCA-бота так само не видалити: `DELETE /api/dca/:id`.
 
 ---
 
