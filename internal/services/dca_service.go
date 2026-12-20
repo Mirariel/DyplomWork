@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -65,7 +66,7 @@ func (s *DCAService) Start(botID, userID int64, buyNow bool) error {
 		nextBuyAt = time.Now().Add(time.Duration(bot.IntervalHours) * time.Hour)
 	}
 
-	if err := s.dcaBots.RecordBuy(botID, 0, 0, nextBuyAt); err != nil {
+	if err := s.dcaBots.ScheduleNext(botID, nextBuyAt, nil); err != nil {
 		return err
 	}
 	return s.dcaBots.SetStatus(botID, "running", nil)
@@ -105,9 +106,7 @@ func (s *DCAService) executeBuy(ctx context.Context, bot models.DCABot) {
 	// Отримуємо поточну ціну для розрахунку кількості
 	currentPrice := s.price.LivePriceFor(bot.Exchange, bot.Symbol)
 	if currentPrice <= 0 {
-		s.logger.Error("dca: cannot get price", "bot_id", bot.ID, "symbol", bot.Symbol)
-		errMsg := "cannot get current price for " + bot.Symbol
-		_ = s.dcaBots.SetStatus(bot.ID, "stopped", &errMsg)
+		s.postpone(bot, "cannot get current price for "+bot.Symbol)
 		return
 	}
 
@@ -116,11 +115,10 @@ func (s *DCAService) executeBuy(ctx context.Context, bot models.DCABot) {
 
 	at, err := ResolveTrader(s.portfolio, s.enc, s.exchanges, bot.UserID, bot.CredentialID)
 	if err != nil {
-		s.logger.Error("dca: account unavailable", "bot_id", bot.ID, "exchange", bot.Exchange, "error", err)
 		if IsAccountSetupError(err) {
-			// повтор не допоможе — зупиняємо з поясненням
-			errMsg := err.Error()
-			_ = s.dcaBots.SetStatus(bot.ID, "stopped", &errMsg)
+			s.stopWithError(bot, err.Error()) // повтор не допоможе
+		} else {
+			s.postpone(bot, err.Error())
 		}
 		return
 	}
@@ -137,16 +135,27 @@ func (s *DCAService) executeBuy(ctx context.Context, bot models.DCABot) {
 			// до кроку лоту; qty — оцінка для orders і для futures
 			QuoteAmount: bot.AmountUSD,
 		})
-	if err != nil {
-		s.logger.Error("dca: place order failed",
-			"bot_id", bot.ID, "symbol", bot.Symbol, "qty", qty, "error", err)
-		errMsg := err.Error()
-		_ = s.dcaBots.SetStatus(bot.ID, "stopped", &errMsg)
+	nextBuyAt := time.Now().Add(time.Duration(bot.IntervalHours) * time.Hour)
+	switch {
+	case err == nil:
+	case errors.Is(err, exchange.ErrOutcomeUnknown):
+		// Ордер міг виконатися: повторна покупка зараз могла б стати подвійною.
+		// Підтверджену пізніше покупку дорахує OrderStatusService (ConfirmBuy)
+		msg := "the exchange did not confirm the last purchase, check it in Orders"
+		s.logger.Warn("dca: outcome unknown", "bot_id", bot.ID, "error", err)
+		if err := s.dcaBots.ScheduleNext(bot.ID, nextBuyAt, &msg); err != nil {
+			s.logger.Error("dca: schedule next failed", "bot_id", bot.ID, "error", err)
+		}
+		s.notifier.OrderUnknown("DCA purchase", bot.Symbol, bot.Exchange)
+		return
+	case isTemporary(err):
+		s.postpone(bot, err.Error())
+		return
+	default:
+		s.stopWithError(bot, err.Error())
 		return
 	}
 
-	// Плануємо наступну покупку
-	nextBuyAt := time.Now().Add(time.Duration(bot.IntervalHours) * time.Hour)
 	actualQty := placed.FilledQty
 	if actualQty == 0 {
 		actualQty = qty
@@ -163,4 +172,23 @@ func (s *DCAService) executeBuy(ctx context.Context, bot models.DCABot) {
 		"next_buy_at", nextBuyAt.Format(time.RFC3339))
 
 	s.notifier.DCABought(bot.Symbol, bot.Exchange, actualQty, bot.AmountUSD, currentPrice)
+}
+
+// postpone — тимчасова проблема: бот працює далі, наступна спроба — у черговій
+// перевірці (5 хв). Попередження видно на картці бота.
+func (s *DCAService) postpone(bot models.DCABot, msg string) {
+	s.logger.Warn("dca: purchase postponed", "bot_id", bot.ID, "symbol", bot.Symbol, "error", msg)
+	msg = "purchase postponed, retrying: " + msg
+	if err := s.dcaBots.SetErrorMessage(bot.ID, &msg); err != nil {
+		s.logger.Error("dca: set error message failed", "bot_id", bot.ID, "error", err)
+	}
+}
+
+// stopWithError зупиняє бота: повтор не допоможе.
+func (s *DCAService) stopWithError(bot models.DCABot, msg string) {
+	s.logger.Error("dca: stopped", "bot_id", bot.ID, "symbol", bot.Symbol, "error", msg)
+	if err := s.dcaBots.SetStatus(bot.ID, "stopped", &msg); err != nil {
+		s.logger.Error("dca: set status failed", "bot_id", bot.ID, "error", err)
+	}
+	s.notifier.DCABotError(bot.ID, bot.Symbol, bot.Exchange, msg)
 }

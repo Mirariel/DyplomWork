@@ -1,6 +1,8 @@
 package models
 
 import (
+	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -20,6 +22,13 @@ type CredentialGroupWithMembers struct {
 	MemberIDs []int64 `json:"member_ids"`
 }
 
+var (
+	// ErrGroupNotFound — групи немає або вона належить іншому користувачу.
+	ErrGroupNotFound = errors.New("group not found")
+	// ErrGroupMemberNotFound — серед учасників є чужий або неіснуючий акаунт.
+	ErrGroupMemberNotFound = errors.New("credential not found")
+)
+
 // CredentialGroupRepository — DB-операції для груп API ключів.
 type CredentialGroupRepository struct {
 	db *sqlx.DB
@@ -29,16 +38,30 @@ func NewCredentialGroupRepository(db *sqlx.DB) *CredentialGroupRepository {
 	return &CredentialGroupRepository{db: db}
 }
 
-// Create створює нову групу.
-func (r *CredentialGroupRepository) Create(g *CredentialGroup) error {
-	res, err := r.db.Exec(
+// Create створює групу разом з учасниками в одній транзакції.
+func (r *CredentialGroupRepository) Create(g *CredentialGroup, credentialIDs []int64) error {
+	tx, err := r.db.Beginx()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	res, err := tx.Exec(
 		`INSERT INTO credential_groups (user_id, name) VALUES (?, ?)`,
 		g.UserID, g.Name,
 	)
 	if err != nil {
 		return err
 	}
-	id, _ := res.LastInsertId()
+	id, err := res.LastInsertId()
+	if err != nil {
+		return err
+	}
+	if err := insertMembers(tx, id, g.UserID, credentialIDs); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
 	g.ID = id
 	return nil
 }
@@ -75,39 +98,51 @@ func (r *CredentialGroupRepository) Delete(id, userID int64) error {
 	return err
 }
 
-// AddMember додає credential до групи.
-func (r *CredentialGroupRepository) AddMember(groupID, credentialID int64) error {
-	_, err := r.db.Exec(
-		`INSERT IGNORE INTO credential_group_members (group_id, credential_id) VALUES (?, ?)`,
-		groupID, credentialID)
-	return err
-}
-
-// RemoveMember видаляє credential з групи.
-func (r *CredentialGroupRepository) RemoveMember(groupID, credentialID int64) error {
-	_, err := r.db.Exec(
-		`DELETE FROM credential_group_members WHERE group_id = ? AND credential_id = ?`,
-		groupID, credentialID)
-	return err
-}
-
-// SetMembers замінює всіх учасників групи на новий перелік.
-func (r *CredentialGroupRepository) SetMembers(groupID int64, credentialIDs []int64) error {
+// SetMembers замінює всіх учасників групи користувача userID на новий перелік.
+// Чужа група — ErrGroupNotFound, чужий акаунт у переліку — ErrGroupMemberNotFound.
+func (r *CredentialGroupRepository) SetMembers(groupID, userID int64, credentialIDs []int64) error {
 	tx, err := r.db.Beginx()
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer tx.Rollback() //nolint:errcheck
 
+	var owned int64
+	err = tx.Get(&owned, `SELECT id FROM credential_groups WHERE id = ? AND user_id = ? FOR UPDATE`, groupID, userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrGroupNotFound
+	}
+	if err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM credential_group_members WHERE group_id = ?`, groupID); err != nil {
 		return err
 	}
-	for _, cid := range credentialIDs {
-		if _, err := tx.Exec(
-			`INSERT INTO credential_group_members (group_id, credential_id) VALUES (?, ?)`,
-			groupID, cid); err != nil {
-			return err
-		}
+	if err := insertMembers(tx, groupID, userID, credentialIDs); err != nil {
+		return err
 	}
 	return tx.Commit()
+}
+
+// insertMembers додає до групи лише акаунти самого користувача.
+func insertMembers(tx *sqlx.Tx, groupID, userID int64, credentialIDs []int64) error {
+	seen := make(map[int64]bool, len(credentialIDs))
+	for _, cid := range credentialIDs {
+		if seen[cid] {
+			continue
+		}
+		seen[cid] = true
+		res, err := tx.Exec(`
+			INSERT INTO credential_group_members (group_id, credential_id)
+			SELECT ?, id FROM api_credentials WHERE id = ? AND user_id = ?`, groupID, cid, userID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			return ErrGroupMemberNotFound
+		}
+	}
+	return nil
 }

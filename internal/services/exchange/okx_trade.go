@@ -24,6 +24,9 @@ func (o *OKX) PlaceOrder(ctx context.Context, creds Credentials, req PlaceOrderR
 	if err != nil {
 		return PlacedOrder{}, err
 	}
+	if err := o.setupMargin(ctx, creds, req); err != nil {
+		return PlacedOrder{}, err
+	}
 	path := "/api/v5/trade/order"
 
 	body := okxOrderBody(req)
@@ -50,14 +53,21 @@ func (o *OKX) PlaceOrder(ctx context.Context, creds Credentials, req PlaceOrderR
 			SMsg    string `json:"sMsg"`
 		} `json:"data"`
 	}
-	if err := postJSON(ctx, okxBaseURL+path, bodyStr, headers, &resp); err != nil {
+	if err := postOrderJSON(ctx, okxBaseURL+path, bodyStr, headers, &resp); err != nil {
 		return PlacedOrder{}, fmt.Errorf("okx place order: %w", err)
+	}
+	if resp.Code == "50004" { // «endpoint request timeout»: не означає ні успіху, ні відмови
+		return PlacedOrder{}, fmt.Errorf("okx place order: %w: %s", ErrOutcomeUnknown, resp.Msg)
+	}
+	if resp.Code != "0" && len(resp.Data) > 0 && resp.Data[0].SMsg != "" {
+		// причина відмови — в sMsg; msg каже лише «All operations failed»
+		return PlacedOrder{}, fmt.Errorf("okx order error %s: %s", resp.Data[0].SCode, resp.Data[0].SMsg)
 	}
 	if resp.Code != "0" {
 		return PlacedOrder{}, fmt.Errorf("okx order API code=%s: %s", resp.Code, resp.Msg)
 	}
 	if len(resp.Data) == 0 {
-		return PlacedOrder{}, fmt.Errorf("okx place order: empty response")
+		return PlacedOrder{}, fmt.Errorf("okx place order: %w: empty response", ErrOutcomeUnknown)
 	}
 	if resp.Data[0].SCode != "0" {
 		return PlacedOrder{}, fmt.Errorf("okx order error: %s", resp.Data[0].SMsg)
@@ -109,7 +119,11 @@ func (o *OKX) CancelOrder(ctx context.Context, creds Credentials, req CancelOrde
 
 func (o *OKX) GetOrderStatus(ctx context.Context, creds Credentials, req CancelOrderRequest) (PlacedOrder, error) {
 	path := "/api/v5/trade/order"
-	query := fmt.Sprintf("?instId=%s&ordId=%s", okxSymbol(req.Symbol, req.Category), req.OrderID)
+	idParam := "ordId=" + req.OrderID
+	if req.OrderID == "" {
+		idParam = "clOrdId=" + req.ClientOrderID
+	}
+	query := fmt.Sprintf("?instId=%s&%s", okxSymbol(req.Symbol, req.Category), idParam)
 
 	ts, sign := okxSign("GET", path, query, creds.APISecret)
 	headers := map[string]string{
@@ -138,8 +152,11 @@ func (o *OKX) GetOrderStatus(ctx context.Context, creds Credentials, req CancelO
 	if err := getJSON(ctx, okxBaseURL+path+query, headers, &resp); err != nil {
 		return PlacedOrder{}, fmt.Errorf("okx order status: %w", err)
 	}
+	if resp.Code == "51603" { // Order does not exist
+		return PlacedOrder{}, fmt.Errorf("okx order status: %w", ErrOrderNotFound)
+	}
 	if resp.Code != "0" || len(resp.Data) == 0 {
-		return PlacedOrder{}, fmt.Errorf("okx status API code=%s", resp.Code)
+		return PlacedOrder{}, fmt.Errorf("okx status API code=%s: %s", resp.Code, resp.Msg)
 	}
 
 	d := resp.Data[0]
@@ -180,10 +197,13 @@ func okxSymbol(base string, cat OrderCategory) string {
 }
 
 // okxTradeMode визначає режим торгівлі.
-// cash — спот без маржі; cross — cross margin для futures.
-func okxTradeMode(cat OrderCategory) string {
+// cash — спот без маржі; futures — вибраний режим маржі, за замовчуванням cross.
+func okxTradeMode(cat OrderCategory, marginMode string) string {
 	if cat == OrderCategoryFutures {
-		return "cross"
+		if marginMode == MarginIsolated {
+			return MarginIsolated
+		}
+		return MarginCross
 	}
 	return "cash"
 }
@@ -215,7 +235,7 @@ func okxNormalizeStatus(s string) OrderStatus {
 func okxOrderBody(req PlaceOrderRequest) map[string]string {
 	body := map[string]string{
 		"instId":  okxSymbol(req.Symbol, req.Category),
-		"tdMode":  okxTradeMode(req.Category),
+		"tdMode":  okxTradeMode(req.Category, req.MarginMode),
 		"side":    string(req.Side),
 		"ordType": okxOrderType(req.Type),
 		"sz":      req.qtyString(),
@@ -229,6 +249,9 @@ func okxOrderBody(req PlaceOrderRequest) map[string]string {
 	}
 	if req.ClientOrderID != "" {
 		body["clOrdId"] = req.ClientOrderID
+	}
+	if req.ReduceOnly && req.Category == OrderCategoryFutures {
+		body["reduceOnly"] = "true"
 	}
 	if req.Type == OrderTypeLimit {
 		body["px"] = req.priceString()

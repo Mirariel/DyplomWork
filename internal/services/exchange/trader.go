@@ -59,6 +59,12 @@ type PlaceOrderRequest struct {
 	Price    float64       // ціна для limit ордеру; 0 для market
 	Leverage int           // плече для futures; 0 = не змінювати
 
+	// MarginMode — futures: MarginCross | MarginIsolated; "" = cross для OKX,
+	// на інших біржах не змінювати.
+	MarginMode string
+	// ReduceOnly — futures: лише зменшити позицію, ніколи не відкрити нову.
+	ReduceOnly bool
+
 	// QuoteAmount — лише spot market buy: купити на цю суму в USDT (Quantity
 	// ігнорується). Біржа сама рахує кількість і округлює її до кроку лоту.
 	// Binance: quoteOrderQty, OKX: tgtCcy=quote_ccy, Bybit: marketUnit=quoteCoin.
@@ -82,6 +88,10 @@ type CancelOrderRequest struct {
 	OrderID  string        // ID ордеру на біржі
 	Symbol   string        // базовий символ ("BTC")
 	Category OrderCategory // spot | futures
+
+	// ClientOrderID — лише для GetOrderStatus, коли OrderID невідомий: відповідь
+	// на розміщення не надійшла (ErrOutcomeUnknown).
+	ClientOrderID string
 }
 
 // PlacedOrder — результат розміщення або стан ордеру.
@@ -102,12 +112,14 @@ type PlacedOrder struct {
 // Реалізується поверх Exchange адаптерів для бірж що підтримують API-торгівлю.
 type Trader interface {
 	// PlaceOrder розміщує новий ордер. Повертає PlacedOrder з OrderID.
+	// ErrOutcomeUnknown — відповіді немає, ордер може бути живим.
 	PlaceOrder(ctx context.Context, creds Credentials, req PlaceOrderRequest) (PlacedOrder, error)
 
 	// CancelOrder скасовує ордер за Exchange Order ID.
 	CancelOrder(ctx context.Context, creds Credentials, req CancelOrderRequest) error
 
-	// GetOrderStatus повертає поточний стан ордеру.
+	// GetOrderStatus повертає поточний стан ордеру за OrderID або, якщо він
+	// порожній, за ClientOrderID. Біржа не знає такого ордера — ErrOrderNotFound.
 	GetOrderStatus(ctx context.Context, creds Credentials, req CancelOrderRequest) (PlacedOrder, error)
 }
 

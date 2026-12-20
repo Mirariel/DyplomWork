@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"errors"
+
 	"github.com/gofiber/fiber/v2"
 	"github.com/okochadmytro/tradetracker/internal/middleware"
 	"github.com/okochadmytro/tradetracker/internal/models"
@@ -34,14 +36,11 @@ func (h *CredentialGroupHandler) Create(c *fiber.Ctx) error {
 	}
 
 	g := &models.CredentialGroup{UserID: userID, Name: req.Name}
-	if err := h.groups.Create(g); err != nil {
-		return fail(c, fiber.StatusConflict, "group name already exists")
-	}
-
-	if len(req.MemberIDs) > 0 {
-		if err := h.groups.SetMembers(g.ID, req.MemberIDs); err != nil {
-			return fail(c, fiber.StatusInternalServerError, err.Error())
+	if err := h.groups.Create(g, req.MemberIDs); err != nil {
+		if errors.Is(err, models.ErrGroupMemberNotFound) {
+			return fail(c, fiber.StatusNotFound, err.Error())
 		}
+		return fail(c, fiber.StatusConflict, "group name already exists")
 	}
 
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
@@ -90,7 +89,11 @@ func (h *CredentialGroupHandler) SetMembers(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusBadRequest, "invalid body")
 	}
 
-	if err := h.groups.SetMembers(int64(id), req.MemberIDs); err != nil {
+	err = h.groups.SetMembers(int64(id), middleware.GetUserID(c), req.MemberIDs)
+	if errors.Is(err, models.ErrGroupNotFound) || errors.Is(err, models.ErrGroupMemberNotFound) {
+		return fail(c, fiber.StatusNotFound, err.Error())
+	}
+	if err != nil {
 		return fail(c, fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(fiber.Map{"status": "ok"})

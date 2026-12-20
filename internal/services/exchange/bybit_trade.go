@@ -13,6 +13,7 @@ package exchange
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -24,6 +25,9 @@ var _ Trader = (*Bybit)(nil)
 func (by *Bybit) PlaceOrder(ctx context.Context, creds Credentials, req PlaceOrderRequest) (PlacedOrder, error) {
 	req, err := prepareOrder(ctx, req, bybitRules, false)
 	if err != nil {
+		return PlacedOrder{}, err
+	}
+	if err := by.setupMargin(ctx, creds, req); err != nil {
 		return PlacedOrder{}, err
 	}
 	body := bybitOrderBody(req)
@@ -42,8 +46,11 @@ func (by *Bybit) PlaceOrder(ctx context.Context, creds Credentials, req PlaceOrd
 			OrderId string `json:"orderId"`
 		} `json:"result"`
 	}
-	if err := postJSON(ctx, bybitBase(creds)+"/v5/order/create", bodyStr, headers, &resp); err != nil {
+	if err := postOrderJSON(ctx, bybitBase(creds)+"/v5/order/create", bodyStr, headers, &resp); err != nil {
 		return PlacedOrder{}, fmt.Errorf("bybit place order: %w", err)
+	}
+	if resp.RetCode == 10000 || resp.RetCode == 10016 { // тайм-аут / внутрішня помилка сервера Bybit
+		return PlacedOrder{}, fmt.Errorf("bybit place order: %w: %s", ErrOutcomeUnknown, resp.RetMsg)
 	}
 	if resp.RetCode != 0 {
 		return PlacedOrder{}, fmt.Errorf("bybit order API: %s", resp.RetMsg)
@@ -88,9 +95,23 @@ func (by *Bybit) CancelOrder(ctx context.Context, creds Credentials, req CancelO
 }
 
 func (by *Bybit) GetOrderStatus(ctx context.Context, creds Credentials, req CancelOrderRequest) (PlacedOrder, error) {
-	params := map[string]string{
-		"category": bybitCategory(req.Category),
-		"orderId":  req.OrderID,
+	// realtime — відкриті й нещодавно закриті; старіші ордери — лише в history
+	o, err := by.findOrder(ctx, creds, req, "/v5/order/realtime")
+	if errors.Is(err, ErrOrderNotFound) {
+		return by.findOrder(ctx, creds, req, "/v5/order/history")
+	}
+	return o, err
+}
+
+func (by *Bybit) findOrder(ctx context.Context, creds Credentials, req CancelOrderRequest, path string) (PlacedOrder, error) {
+	params := map[string]string{"category": bybitCategory(req.Category)}
+	if req.OrderID != "" {
+		params["orderId"] = req.OrderID
+	} else {
+		params["orderLinkId"] = req.ClientOrderID
+	}
+	if path == "/v5/order/realtime" {
+		params["symbol"] = bybitSymbol(req.Symbol)
 	}
 	var resp struct {
 		RetCode int    `json:"retCode"`
@@ -109,11 +130,14 @@ func (by *Bybit) GetOrderStatus(ctx context.Context, creds Credentials, req Canc
 			} `json:"list"`
 		} `json:"result"`
 	}
-	if err := by.signedGet(ctx, "/v5/order/realtime", params, creds, &resp); err != nil {
+	if err := by.signedGet(ctx, path, params, creds, &resp); err != nil {
 		return PlacedOrder{}, fmt.Errorf("bybit order status: %w", err)
 	}
-	if resp.RetCode != 0 || len(resp.Result.List) == 0 {
+	if resp.RetCode != 0 {
 		return PlacedOrder{}, fmt.Errorf("bybit status API: %s", resp.RetMsg)
+	}
+	if len(resp.Result.List) == 0 {
+		return PlacedOrder{}, fmt.Errorf("bybit order status: %w", ErrOrderNotFound)
 	}
 
 	o := resp.Result.List[0]
@@ -198,6 +222,9 @@ func bybitOrderBody(req PlaceOrderRequest) map[string]interface{} {
 	}
 	if req.ClientOrderID != "" {
 		body["orderLinkId"] = req.ClientOrderID
+	}
+	if req.ReduceOnly && req.Category == OrderCategoryFutures {
+		body["reduceOnly"] = true
 	}
 	if req.Type == OrderTypeLimit {
 		body["price"] = req.priceString()

@@ -17,6 +17,7 @@ import (
 // OrderHandler — HTTP handlers для торгових ордерів.
 type OrderHandler struct {
 	orders    *models.OrderRepository
+	service   *services.OrderService
 	portfolio *models.PortfolioRepository
 	enc       *services.EncryptionService
 	exchanges map[string]exchange.Exchange
@@ -25,12 +26,14 @@ type OrderHandler struct {
 
 func NewOrderHandler(
 	orders *models.OrderRepository,
+	service *services.OrderService,
 	portfolio *models.PortfolioRepository,
 	enc *services.EncryptionService,
 	logger *slog.Logger,
 ) *OrderHandler {
 	return &OrderHandler{
 		orders:    orders,
+		service:   service,
 		portfolio: portfolio,
 		enc:       enc,
 		exchanges: exchange.Registry(),
@@ -46,14 +49,19 @@ type placeOrderRequest struct {
 	Type         string  `json:"type"          validate:"required,oneof=market limit"`
 	Category     string  `json:"category"      validate:"required,oneof=spot futures"`
 	Leverage     string  `json:"leverage"`
-	Quantity     float64 `json:"quantity"`
-	AmountPct    float64 `json:"amount_pct"`
-	Price        float64 `json:"price"`
+	MarginMode   string  `json:"margin_mode"   validate:"omitempty,oneof=cross isolated"`
+	ReduceOnly   bool    `json:"reduce_only"`
+	Quantity     float64 `json:"quantity"      validate:"gte=0"` // у монетах
+	AmountPct    float64 `json:"amount_pct"    validate:"gte=0,lte=100"`
+	Price        float64 `json:"price"         validate:"gte=0"`
+	TakeProfit   float64 `json:"take_profit"   validate:"gte=0"` // прикріплені TP/SL: вмикаються після виконання ордера
+	StopLoss     float64 `json:"stop_loss"     validate:"gte=0"`
 }
 
-// POST /api/orders — розмістити ордер на біржі
+// POST /api/orders — розмістити ордер на біржі.
+// 201 — біржа прийняла; 202 — біржа не відповіла, ордер може бути живим
+// (status "unknown"), надсилати ще раз не можна.
 func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
-	ctx := c.UserContext()
 	userID := middleware.GetUserID(c)
 
 	var req placeOrderRequest
@@ -70,121 +78,52 @@ func (h *OrderHandler) PlaceOrder(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusUnprocessableEntity, "quantity or amount_pct is required")
 	}
 
-	// Знаходимо credentials за ID
-	at, err := services.ResolveTrader(h.portfolio, h.enc, h.exchanges, userID, &req.CredentialID)
+	order, err := h.service.Place(c.UserContext(), userID, services.OrderInput{
+		CredentialID: req.CredentialID,
+		Symbol:       req.Symbol,
+		Side:         req.Side,
+		Type:         req.Type,
+		Category:     req.Category,
+		Leverage:     req.Leverage,
+		MarginMode:   req.MarginMode,
+		ReduceOnly:   req.ReduceOnly,
+		Quantity:     req.Quantity,
+		AmountPct:    req.AmountPct,
+		Price:        req.Price,
+		TakeProfit:   req.TakeProfit,
+		StopLoss:     req.StopLoss,
+	})
+	if errors.Is(err, exchange.ErrOutcomeUnknown) && order != nil {
+		h.logger.Warn("order: outcome unknown",
+			"user_id", userID, "exchange", order.Exchange, "symbol", order.Symbol, "order_id", order.ID, "error", err)
+		return c.Status(fiber.StatusAccepted).JSON(order)
+	}
 	if err != nil {
+		return h.placeError(c, err)
+	}
+	h.logger.Info("order: placed",
+		"user_id", userID, "exchange", order.Exchange, "symbol", order.Symbol, "order_id", order.ExchangeOrderID)
+	return c.Status(fiber.StatusCreated).JSON(order)
+}
+
+// placeError — відповідь на помилку OrderService.
+func (h *OrderHandler) placeError(c *fiber.Ctx, err error) error {
+	var input *services.InputError
+	switch {
+	case errors.As(err, &input):
+		return fail(c, fiber.StatusUnprocessableEntity, input.Msg)
+	case services.IsAccountError(err):
 		return h.accountError(c, err)
 	}
-	creds, trader, ex, exchangeName := at.Creds, at.Trader, at.Ex, at.Exchange
-
-	// Визначаємо кількість
-	quantity := req.Quantity
-	if req.AmountPct > 0 {
-		balances, err := ex.GetBalances(ctx, creds)
-		if err != nil {
-			return fail(c, fiber.StatusBadGateway, "failed to fetch balance: "+err.Error())
-		}
-		// Вирахувати загальний баланс у USD через ціни
-		symbols := make([]string, 0, len(balances))
-		for _, b := range balances {
-			symbols = append(symbols, b.Symbol)
-		}
-		prices, _ := ex.GetPrices(ctx, symbols)
-		totalUSD := 0.0
-		for _, b := range balances {
-			if p, ok := prices[b.Symbol]; ok {
-				totalUSD += b.Quantity * p
-			}
-		}
-		if totalUSD <= 0 {
-			return fail(c, fiber.StatusBadRequest, "balance is zero")
-		}
-		amountUSD := totalUSD * req.AmountPct / 100
-		// Визначаємо ціну для конвертації USD → quantity
-		targetPrice := req.Price
-		if targetPrice <= 0 {
-			if p, ok := prices[req.Symbol]; ok && p > 0 {
-				targetPrice = p
-			} else {
-				symPrices, _ := ex.GetPrices(ctx, []string{req.Symbol})
-				if p, ok := symPrices[req.Symbol]; ok && p > 0 {
-					targetPrice = p
-				}
-			}
-		}
-		if targetPrice <= 0 {
-			return fail(c, fiber.StatusBadRequest, "cannot determine current price for % calculation")
-		}
-		quantity = amountUSD / targetPrice
+	h.logger.Error("order: failed", "user_id", middleware.GetUserID(c), "error", err)
+	if services.IsDatabaseError(err) {
+		return fail(c, fiber.StatusInternalServerError, "db error, the order was not sent")
 	}
-
-	leverage := req.Leverage
-	if req.Category == "spot" {
-		leverage = ""
-	}
-
-	// client_order_id генерується ДО запису в БД і ДО виклику біржі: при ретраї
-	// після мережевого таймауту біржа отримає той самий ID і не створить дубль.
-	clientOrderID := services.NewClientOrderID()
-
-	credID := req.CredentialID
-	dbOrder := &models.Order{
-		ClientOrderID: &clientOrderID,
-		UserID:        userID,
-		CredentialID:  &credID,
-		Exchange:      exchangeName,
-		Symbol:        req.Symbol,
-		Side:          req.Side,
-		Type:          req.Type,
-		Category:      req.Category,
-		Leverage:      models.NewNullLeverage(leverage),
-		Quantity:      quantity,
-		Price:         req.Price,
-		Status:        "new",
-	}
-	if err := h.orders.Create(dbOrder); err != nil {
-		return fail(c, fiber.StatusInternalServerError, "db error")
-	}
-
-	placed, err := trader.PlaceOrder(ctx, creds, exchange.PlaceOrderRequest{
-		Symbol:        req.Symbol,
-		Side:          exchange.OrderSide(req.Side),
-		Type:          exchange.OrderType(req.Type),
-		Category:      exchange.OrderCategory(req.Category),
-		Quantity:      quantity,
-		Price:         req.Price,
-		ClientOrderID: clientOrderID,
-	})
-	if err != nil {
-		h.logger.Error("order: place failed",
-			"user_id", userID, "exchange", exchangeName, "symbol", req.Symbol, "error", err)
-		_ = h.orders.MarkFailed(dbOrder.ID, err.Error())
-		return fail(c, fiber.StatusBadGateway, err.Error())
-	}
-
-	_ = h.orders.UpdateStatus(dbOrder.ID, placed.OrderID, string(placed.Status), placed.FilledQty, placed.AvgPrice)
-	_ = h.orders.SetPlacedQtyPrice(dbOrder.ID, placed.Quantity, placed.Price)
-
-	h.logger.Info("order: placed",
-		"user_id", userID, "exchange", exchangeName,
-		"symbol", req.Symbol, "order_id", placed.OrderID)
-
-	dbOrder.ExchangeOrderID = placed.OrderID
-	dbOrder.Status = string(placed.Status)
-	dbOrder.FilledQty = placed.FilledQty
-	dbOrder.AvgPrice = placed.AvgPrice
-	if placed.Quantity > 0 {
-		dbOrder.Quantity = placed.Quantity
-	}
-	if placed.Price > 0 {
-		dbOrder.Price = placed.Price
-	}
-	return c.Status(fiber.StatusCreated).JSON(dbOrder)
+	return fail(c, fiber.StatusBadGateway, err.Error())
 }
 
 // DELETE /api/orders/:id — скасувати ордер
 func (h *OrderHandler) CancelOrder(c *fiber.Ctx) error {
-	ctx := c.UserContext()
 	userID := middleware.GetUserID(c)
 	id, err := c.ParamsInt("id")
 	if err != nil {
@@ -199,43 +138,19 @@ func (h *OrderHandler) CancelOrder(c *fiber.Ctx) error {
 		return fail(c, fiber.StatusConflict, "order is already "+dbOrder.Status)
 	}
 	if dbOrder.ExchangeOrderID == "" {
-		return fail(c, fiber.StatusConflict, "order has no exchange order ID (may still be pending)")
+		return fail(c, fiber.StatusConflict, "the exchange has not confirmed this order yet, its status is being checked")
 	}
 
-	// Схема v4: ордер завжди належить конкретному акаунту (credential_id)
-	at, err := services.ResolveTrader(h.portfolio, h.enc, h.exchanges, userID, dbOrder.CredentialID)
+	status, err := h.service.Cancel(c.UserContext(), dbOrder)
 	if err != nil {
-		return h.accountError(c, err)
+		return h.placeError(c, err)
 	}
-	creds, trader := at.Creds, at.Trader
-
-	if err := trader.CancelOrder(ctx, creds, exchange.CancelOrderRequest{
-		OrderID:  dbOrder.ExchangeOrderID,
-		Symbol:   dbOrder.Symbol,
-		Category: exchange.OrderCategory(dbOrder.Category),
-	}); err != nil {
-		// Біржа не скасувала — можливо, ордер уже виконаний чи скасований там.
-		// Тоді оновлюємо статус і кажемо про це, а не віддаємо сиру помилку.
-		live, lerr := trader.GetOrderStatus(ctx, creds, exchange.CancelOrderRequest{
-			OrderID:  dbOrder.ExchangeOrderID,
-			Symbol:   dbOrder.Symbol,
-			Category: exchange.OrderCategory(dbOrder.Category),
+	if status != "cancelled" {
+		// Ордер виконався або був закритий на біржі раніше за скасування
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			"error":  "order is already " + status + " on the exchange",
+			"status": status,
 		})
-		if lerr == nil && services.IsFinalOrderStatus(live.Status) {
-			if uerr := h.orders.UpdateStatusByExchangeID(*dbOrder.CredentialID, dbOrder.ExchangeOrderID,
-				string(live.Status), live.FilledQty, live.AvgPrice); uerr != nil {
-				h.logger.Error("order: status update failed", "order_id", dbOrder.ID, "error", uerr)
-			}
-			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
-				"error":  "order is already " + string(live.Status) + " on the exchange",
-				"status": live.Status,
-			})
-		}
-		return fail(c, fiber.StatusBadGateway, err.Error())
-	}
-
-	if err := h.orders.UpdateStatus(dbOrder.ID, dbOrder.ExchangeOrderID, "cancelled", dbOrder.FilledQty, dbOrder.AvgPrice); err != nil {
-		h.logger.Error("order: cancelled on exchange but DB update failed", "order_id", dbOrder.ID, "error", err)
 	}
 	return c.JSON(fiber.Map{"status": "cancelled", "id": dbOrder.ID})
 }

@@ -1,3 +1,5 @@
+# Назовні відкриті лише frontend (:3000) і api-gateway (:8080). БД, Redis, NATS і
+# моніторинг — тільки з цього комп'ютера (127.0.0.1).
 services:
 
   # ── MySQL ─────────────────────────────────────────────────────────────────────
@@ -8,7 +10,7 @@ services:
       MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-tradetracker}
       MYSQL_DATABASE:      ${DB_NAME:-tradetracker_go}
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
@@ -25,7 +27,7 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     networks:
       - tradetracker
 
@@ -34,8 +36,8 @@ services:
     image: nats:2-alpine
     restart: unless-stopped
     ports:
-      - "4222:4222"   # client connections
-      - "8222:8222"   # HTTP monitoring UI
+      - "127.0.0.1:4222:4222"   # client connections
+      - "127.0.0.1:8222:8222"   # HTTP monitoring UI
     command: ["-m", "8222"]
     networks:
       - tradetracker
@@ -108,8 +110,7 @@ services:
       dockerfile: Dockerfile
     command: ["./market-data"]
     restart: unless-stopped
-    ports:
-      - "8081:8081"
+    # Без ports: сервіс довіряє X-Internal-User-ID, тож доступний лише через gateway
     environment:
       APP_PORT:  8081
       APP_DEBUG: ${APP_DEBUG:-false}
@@ -139,8 +140,7 @@ services:
       dockerfile: Dockerfile
     command: ["./trading"]
     restart: unless-stopped
-    ports:
-      - "8082:8082"
+    # Без ports: сервіс довіряє X-Internal-User-ID, тож доступний лише через gateway
     environment:
       APP_PORT:  8082
       APP_DEBUG: ${APP_DEBUG:-false}
@@ -173,8 +173,7 @@ services:
       dockerfile: Dockerfile
     command: ["./analytics"]
     restart: unless-stopped
-    ports:
-      - "8083:8083"
+    # Без ports: сервіс довіряє X-Internal-User-ID, тож доступний лише через gateway
     environment:
       APP_PORT:  8083
       APP_DEBUG: ${APP_DEBUG:-false}
@@ -216,7 +215,7 @@ services:
     image: prom/prometheus:v2.53.0
     restart: unless-stopped
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
@@ -235,7 +234,7 @@ services:
     image: grafana/grafana:11.0.0
     restart: unless-stopped
     ports:
-      - "3001:3000"
+      - "127.0.0.1:3001:3000"
     environment:
       GF_SECURITY_ADMIN_USER:     admin
       GF_SECURITY_ADMIN_PASSWORD: admin

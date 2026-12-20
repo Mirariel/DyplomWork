@@ -37,12 +37,12 @@ describe('describeErrors', () => {
     const errors = {
       sz: { type: 'too_small', message: 'Size must be > 0' },
       lever: { type: 'invalid_type', message: 'Required' },
-      tp: { tpTriggerPx: { type: 'invalid_type', message: 'Required' } },
+      tp: { price: { type: 'invalid_type', message: 'Required' } },
     }
     expect(describeErrors(errors)).toEqual([
       'Size: Size must be > 0',
       'Leverage: Required',
-      'tp.tpTriggerPx: Required',
+      'tp.price: Required',
     ])
   })
   it('returns an empty list for no errors', () => {

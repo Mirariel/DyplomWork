@@ -24,6 +24,9 @@ func (b *Binance) PlaceOrder(ctx context.Context, creds Credentials, req PlaceOr
 	if err != nil {
 		return PlacedOrder{}, err
 	}
+	if err := b.setupMargin(ctx, creds, req); err != nil {
+		return PlacedOrder{}, err
+	}
 	params := binanceOrderParams(req)
 	params.Set("timestamp", strconv.FormatInt(nowMs(), 10))
 
@@ -47,7 +50,7 @@ func (b *Binance) PlaceOrder(ctx context.Context, creds Credentials, req PlaceOr
 	endpoint := binanceOrderURL(creds, req.Category)
 	headers := map[string]string{"X-MBX-APIKEY": creds.APIKey}
 
-	if err := postForm(ctx, endpoint, params, headers, &resp); err != nil {
+	if err := postOrderForm(ctx, endpoint, params, headers, &resp); err != nil {
 		return PlacedOrder{}, fmt.Errorf("binance place order: %w", err)
 	}
 	if resp.Code != 0 && resp.Msg != "" {
@@ -97,8 +100,12 @@ func (b *Binance) CancelOrder(ctx context.Context, creds Credentials, req Cancel
 func (b *Binance) GetOrderStatus(ctx context.Context, creds Credentials, req CancelOrderRequest) (PlacedOrder, error) {
 	ts := strconv.FormatInt(nowMs(), 10)
 
-	query := fmt.Sprintf("symbol=%s&orderId=%s&timestamp=%s",
-		binanceSymbol(req.Symbol, req.Category), req.OrderID, ts)
+	idParam := "orderId=" + req.OrderID
+	if req.OrderID == "" {
+		idParam = "origClientOrderId=" + req.ClientOrderID
+	}
+	query := fmt.Sprintf("symbol=%s&%s&timestamp=%s",
+		binanceSymbol(req.Symbol, req.Category), idParam, ts)
 	sig := hmacSHA256(creds.APISecret, query)
 
 	endpoint := binanceStatusURL(creds, req.Category) + "?" + query + "&signature=" + sig
@@ -117,6 +124,9 @@ func (b *Binance) GetOrderStatus(ctx context.Context, creds Credentials, req Can
 		Msg         string `json:"msg"`
 	}
 	if err := getJSON(ctx, endpoint, headers, &resp); err != nil {
+		if strings.Contains(err.Error(), "-2013") { // Order does not exist
+			return PlacedOrder{}, fmt.Errorf("binance order status: %w", ErrOrderNotFound)
+		}
 		return PlacedOrder{}, fmt.Errorf("binance order status: %w", err)
 	}
 	if resp.Code != 0 && resp.Msg != "" {
@@ -195,6 +205,9 @@ func binanceOrderParams(req PlaceOrderRequest) url.Values {
 	}
 	if req.ClientOrderID != "" {
 		params.Set("newClientOrderId", req.ClientOrderID)
+	}
+	if req.ReduceOnly && req.Category == OrderCategoryFutures {
+		params.Set("reduceOnly", "true")
 	}
 	if req.Type == OrderTypeLimit {
 		params.Set("price", req.priceString())

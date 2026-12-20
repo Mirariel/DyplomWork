@@ -128,6 +128,8 @@ func main() {
 				}
 			})
 
+			// Заголовок від клієнта не пропускаємо: сервіси довіряють йому повністю
+			req.Header.Del("X-Internal-User-ID")
 			// Inject authenticated user ID so downstream services don't need JWT
 			if uid := middleware.GetUserID(c); uid > 0 {
 				req.Header.Set("X-Internal-User-ID", strconv.FormatInt(uid, 10))

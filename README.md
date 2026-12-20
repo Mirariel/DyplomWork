@@ -4,7 +4,7 @@
 та аналітикою. Дипломний проєкт.
 
 - **Біржі:** Binance, OKX, Bybit (синк і торгівля); Gate.io, Kraken, KuCoin (синк портфеля)
-- **Backend:** Go, 4 мікросервіси (api-gateway, market-data, trading, analytics), Fiber, sqlx, NATS
+- **Backend:** Go, 4 сервіси зі спільною БД (api-gateway, market-data, trading, analytics), Fiber, sqlx, NATS
 - **Сховища:** MySQL 8 (основне), Redis (кеш цін)
 - **Frontend:** React 18, Vite, TypeScript, Tailwind
 - **Моніторинг:** Prometheus, Grafana

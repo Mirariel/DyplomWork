@@ -149,6 +149,33 @@ func (r *DCABotRepository) RecordBuy(id int64, qty, amountUSD float64, nextBuyAt
 	return tx.Commit()
 }
 
+// ScheduleNext переносить наступну покупку, не змінюючи статистики. errMsg —
+// пояснення для користувача (nil — стерти).
+func (r *DCABotRepository) ScheduleNext(id int64, nextBuyAt time.Time, errMsg *string) error {
+	if _, err := r.db.Exec("UPDATE dca_bot_configs SET next_buy_at = ? WHERE bot_id = ?", nextBuyAt, id); err != nil {
+		return err
+	}
+	return r.SetErrorMessage(id, errMsg)
+}
+
+// SetErrorMessage — попередження без зміни статусу.
+func (r *DCABotRepository) SetErrorMessage(id int64, errMsg *string) error {
+	_, err := r.db.Exec("UPDATE bots SET error_message = ? WHERE id = ? AND bot_type = 'dca'", errMsg, id)
+	return err
+}
+
+// ConfirmBuy додає до статистики покупку, яку біржа підтвердила із запізненням.
+// Для grid-бота нічого не робить (немає dca_bot_configs).
+func (r *DCABotRepository) ConfirmBuy(id int64, qty, amountUSD float64) error {
+	if _, err := r.db.Exec(`
+		UPDATE dca_bot_configs
+		SET total_invested = total_invested + ?, total_quantity = total_quantity + ?, orders_placed = orders_placed + 1
+		WHERE bot_id = ?`, amountUSD, qty, id); err != nil {
+		return err
+	}
+	return r.SetErrorMessage(id, nil)
+}
+
 // ResolveCredential — див. ResolveCredentialID.
 func (r *DCABotRepository) ResolveCredential(userID int64, exchange string, requested int64) (int64, error) {
 	return ResolveCredentialID(r.db, userID, exchange, requested)

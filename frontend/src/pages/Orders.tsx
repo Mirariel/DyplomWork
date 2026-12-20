@@ -24,6 +24,8 @@ const STATUS_COLORS: Record<string, string> = {
   failed: 'bg-red-900/50 text-red-400',
   rejected: 'bg-red-900/50 text-red-400',
   partial: 'bg-yellow-900/50 text-yellow-400',
+  waiting: 'bg-slate-700 text-slate-300', // TP/SL чекає виконання свого ордера
+  unknown: 'bg-amber-900/50 text-amber-400', // біржа не відповіла, статус з'ясовується
 }
 
 function StatusBadge({ status }: { status: string }) {
@@ -83,15 +85,15 @@ function mergeRows(orders: Order[], smartOrders: SmartOrder[]): UnifiedRow[] {
   }
   for (const o of smartOrders) {
     // спрацьовані, скасовані й невдалі смарт-ордери більше не чекають ціни
-    if (o.status !== 'active') continue
+    if (o.status !== 'active' && o.status !== 'waiting') continue
     const isTrailing = o.type === 'trailing_stop'
     rows.push({
       kind: 'smart', id: o.id, credentialId: o.credential_id, exchange: o.exchange,
       symbol: o.symbol, side: o.side, category: o.category, leverage: o.leverage,
-      type: (o.type ?? '').replace(/_/g, ' '), quantity: o.quantity,
+      type: (o.type ?? '').replace(/_/g, ' ') + (o.order_id ? ` for #${o.order_id}` : ''), quantity: o.quantity,
       price: isTrailing ? o.callback_rate : o.trigger_price,
       priceLabel: isTrailing ? `${o.callback_rate}%` : o.trigger_price > 0 ? fmtUsdPrice(o.trigger_price) : '—',
-      status: o.status, createdAt: o.created_at, cancellable: o.status === 'active',
+      status: o.status, createdAt: o.created_at, cancellable: true,
     })
   }
   rows.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())

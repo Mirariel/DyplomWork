@@ -23,6 +23,14 @@ func IsAccountSetupError(err error) bool {
 		errors.Is(err, ErrTradingNotSupported)
 }
 
+// ErrAccountUnavailable — ключ є, але прочитати його не вдалося (БД, розшифрування).
+var ErrAccountUnavailable = errors.New("account unavailable")
+
+// IsAccountError — помилка ResolveTrader, а не біржі.
+func IsAccountError(err error) bool {
+	return IsAccountSetupError(err) || errors.Is(err, ErrAccountUnavailable)
+}
+
 // DecryptCredentials розшифровує ключі рядка api_credentials (і переносить позначку demo).
 // Passphrase (OKX, KuCoin), що не розшифровується, — теж помилка: інакше
 // біржа отримала б порожню passphrase і відповіла б невиразною помилкою підпису.
@@ -73,7 +81,7 @@ func ResolveTrader(
 		return AccountTrader{}, fmt.Errorf("credential %d: %w", *credentialID, exchange.ErrNoCredentials)
 	}
 	if err != nil {
-		return AccountTrader{}, fmt.Errorf("load credential %d: %w", *credentialID, err)
+		return AccountTrader{}, fmt.Errorf("%w: load credential %d: %w", ErrAccountUnavailable, *credentialID, err)
 	}
 
 	at := AccountTrader{Exchange: c.Exchange}
@@ -85,7 +93,7 @@ func ResolveTrader(
 		return at, fmt.Errorf("%w: %s", ErrTradingNotSupported, c.Exchange)
 	}
 	if at.Creds, err = enc.DecryptCredentials(c); err != nil {
-		return at, fmt.Errorf("credential %d: %w", *credentialID, err)
+		return at, fmt.Errorf("%w: credential %d: %w", ErrAccountUnavailable, *credentialID, err)
 	}
 	return at, nil
 }

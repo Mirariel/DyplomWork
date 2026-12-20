@@ -224,7 +224,9 @@ function BotCard({ bot }: { bot: Bot }) {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['bots'] }),
   })
 
-  const isRunning = bot.status === 'running'
+  const isStopped = bot.status === 'stopped'
+  const failed = [startMutation, stopMutation, deleteMutation].find((m) => m.isError)
+  const actionError = failed && apiErrorMessage(failed.error, 'Action failed')
   // Поточна сітка: ордери, що висять на біржі або чекають повтору (без історії виконаних)
   const activeLevels = (botDetail?.grid_levels ?? []).filter(
     (gl) => gl.status === 'open' || gl.status === 'pending',
@@ -265,11 +267,12 @@ function BotCard({ bot }: { bot: Bot }) {
               {bot.error_message}
             </p>
           )}
+          {actionError && <p role="alert" className="mt-1 text-xs break-words text-red-400">{actionError}</p>}
         </div>
 
         {/* Actions */}
         <div className="flex items-center gap-2 flex-shrink-0">
-          {isRunning ? (
+          {!isStopped && (
             <button
               onClick={() => stopMutation.mutate(bot.id)}
               disabled={stopMutation.isPending}
@@ -278,7 +281,8 @@ function BotCard({ bot }: { bot: Bot }) {
             >
               <Square size={15} />
             </button>
-          ) : (
+          )}
+          {bot.status !== 'running' && (
             <button
               onClick={() => startMutation.mutate(bot.id)}
               disabled={startMutation.isPending}
@@ -290,8 +294,8 @@ function BotCard({ bot }: { bot: Bot }) {
           )}
           <button
             onClick={() => deleteMutation.mutate(bot.id)}
-            disabled={deleteMutation.isPending || isRunning}
-            title={isRunning ? 'Stop bot first' : 'Delete'}
+            disabled={deleteMutation.isPending || !isStopped}
+            title={isStopped ? 'Delete' : 'Stop bot first'}
             className="p-1.5 rounded-lg bg-slate-700 hover:bg-red-900/50 text-slate-400 hover:text-red-400 disabled:opacity-40 transition-colors"
           >
             <Trash2 size={15} />
